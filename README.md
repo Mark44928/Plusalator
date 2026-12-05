@@ -1,5 +1,9 @@
 # Plusalator v1.6.0 - Power Tools Edition
 
+[![CI](https://github.com/Mark44928/Plusalator/actions/workflows/ci.yml/badge.svg)](https://github.com/Mark44928/Plusalator/actions/workflows/ci.yml)
+[![Pages](https://github.com/Mark44928/Plusalator/actions/workflows/pages.yml/badge.svg)](https://github.com/Mark44928/Plusalator/actions/workflows/pages.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Fancy interactive C++17 calculator REPL. Standard library only, single binary.
 Engine semantics faithfully modeled on Qalculate (qalc).
 
