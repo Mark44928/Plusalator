@@ -11,6 +11,10 @@
 static bool isIdentStart(char c) { return std::isalpha((unsigned char)c) || c == '_'; }
 static bool isIdentChar(char c) { return std::isalnum((unsigned char)c) || c == '_'; }
 
+// Maximum recursion depth for the expression parser, guarding against
+// stack exhaustion on pathologically nested input.
+static constexpr int kMaxParseDepth = 256;
+
 static bool startsValue(TokenType t) {
     return t == TokenType::Number || t == TokenType::Ident || t == TokenType::LParen;
 }
@@ -136,7 +140,7 @@ std::unique_ptr<Expr> Parser::parse() {
 }
 
 std::unique_ptr<Expr> Parser::parseExpr() {
-    if (depth_ >= 256) throw CalcError("expression nested too deeply", peek().col);
+    if (depth_ >= kMaxParseDepth) throw CalcError("expression nested too deeply", peek().col);
     depth_++;
     struct DepthGuard { int& d; ~DepthGuard() { d--; } } guard{depth_};
     return parseAssign();
