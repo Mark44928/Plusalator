@@ -326,7 +326,7 @@ int LineEditor::readKey(std::string& text) {
                         if (read(STDIN_FILENO, &c, 1) <= 0) break;
                         if (c == 0x1b) {
                             char b2;
-                            if (read(STDIN_FILENO, &b2, 1) <= 0) { collected += 0x1b; break; }
+                            if (read(STDIN_FILENO, &b2, 1) <= 0) break;
                             if (b2 == '[') {
                                 std::string p2;
                                 while (true) {
@@ -340,17 +340,11 @@ int LineEditor::readKey(std::string& text) {
                                     }
                                     p2 += b2;
                                 }
-                                collected += 0x1b;
-                                collected += '[';
-                                collected += p2;
-                                collected += b2;
-                                continue;
                             }
-                            collected += 0x1b;
-                            collected += b2;
+                            // Echoed with the buffer, so drop them like loadHistory() does.
                             continue;
                         }
-                        if (c >= 0x20) collected += c;
+                        if (c >= 0x20 && c != 0x7f) collected += c;
                     }
                     text = collected;
                     return KEY_PASTE;

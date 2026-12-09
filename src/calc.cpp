@@ -661,13 +661,19 @@ double evalStmt(const std::string& input, Context& ctx) {
             return val;
         }
         if (auto* call = dynamic_cast<Call*>(b->left())) {
+            // A built-in name can never be reached through ctx.funcs (Call::eval
+            // checks builtins/min/max first), so accepting the definition would
+            // leave a dead function the user thinks is active.
+            const std::string& fname = call->name();
+            if (ctx.isBuiltin(fname) || builtinArgCount.count(fname) || fname == "min" || fname == "max")
+                throw CalcError("cannot redefine built-in: " + fname, 0);
             std::vector<std::string> params;
             for (auto& a : call->args()) {
                 auto* var = dynamic_cast<Var*>(a.get());
                 if (!var) throw CalcError("function parameters must be identifiers", 0);
                 params.push_back(var->name());
             }
-            ctx.funcs[call->name()] = {std::move(params), b->right()->clone()};
+            ctx.funcs[fname] = {std::move(params), b->right()->clone()};
             return 0.0;
         }
         throw CalcError("invalid assignment target", 0);
