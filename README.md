@@ -28,6 +28,14 @@ More terminal captures:
 = 10
 ```
 
+<!-- screenshots -->
+
+## Screenshots
+
+![Plusalator docs (live site)](docs/screenshot-web.png)
+
+![Plusalator REPL](docs/screenshot-term.png)
+
 ## Build & Install
 
 ```
