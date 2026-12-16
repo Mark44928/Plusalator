@@ -9,7 +9,9 @@
 #include <sys/ioctl.h>
 #include <poll.h>
 #include <iostream>
+#include <fstream>
 #include <algorithm>
+#include <cerrno>
 
 enum {
     KEY_ENTER = 256,
@@ -48,24 +50,24 @@ LineEditor::~LineEditor() {
 
 void LineEditor::loadHistory() {
     history_.clear();
-    FILE* f = fopen(histPath_.c_str(), "r");
+    // std::getline, not fgets: a fixed 4096 buffer would split longer entries
+    // into two bogus history lines.
+    std::ifstream f(histPath_);
     if (!f) return;
-    char buf[4096];
-    while (fgets(buf, sizeof buf, f)) {
-        size_t len = strlen(buf);
-        while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = 0;
-        if (len == 0) continue;
+    std::string raw;
+    while (std::getline(f, raw)) {
+        while (!raw.empty() && (raw.back() == '\n' || raw.back() == '\r')) raw.pop_back();
+        if (raw.empty()) continue;
         // History lines are echoed to the terminal; drop control bytes so a
         // planted escape sequence can't drive the display.
         std::string clean;
-        clean.reserve(len);
-        for (size_t i = 0; i < len; i++) {
-            unsigned char c = (unsigned char)buf[i];
+        clean.reserve(raw.size());
+        for (char ch : raw) {
+            unsigned char c = (unsigned char)ch;
             if (c >= 32 && c != 127) clean += (char)c;
         }
         if (!clean.empty()) history_.push_back(clean);
     }
-    fclose(f);
     while (history_.size() > 200) history_.erase(history_.begin());
 }
 
@@ -156,6 +158,22 @@ size_t LineEditor::visibleLen(const std::string& s) {
         i += len;
     }
     return n;
+}
+
+size_t LineEditor::cellsBefore(const std::string& s, size_t end) {
+    if (end > s.size()) end = s.size();
+    // Snap back to a sequence lead byte so a column that lands mid-sequence
+    // still counts whole characters.
+    if (end < s.size()) {
+        while (end > 0 && ((static_cast<unsigned char>(s[end]) & 0xC0) == 0x80)) --end;
+    }
+    size_t cells = 0;
+    for (size_t i = 0; i < end; ) {
+        size_t len = u8FwdLen(s, i);
+        cells += u8CellWidth(s, i, len);
+        i += len;
+    }
+    return cells;
 }
 
 void LineEditor::enterRaw() {
@@ -278,10 +296,19 @@ void LineEditor::redraw(const std::string& prompt, const std::string& buf, size_
     fflush(stdout);
 }
 
+// A read() that survives EINTR: an external SIGINT (kill -INT) must resume
+// the editor, not look like EOF (REPL law: signals never exit the loop —
+// main.cpp's handler sets a flag the REPL consumes between lines).
+static bool readByte(char& b) {
+    ssize_t r;
+    do { r = read(STDIN_FILENO, &b, 1); } while (r < 0 && errno == EINTR);
+    return r == 1;
+}
+
 int LineEditor::readKey(std::string& text) {
     text.clear();
     char b;
-    if (read(STDIN_FILENO, &b, 1) <= 0) return KEY_EOF;
+    if (!readByte(b)) return KEY_EOF;
     if (b != 0x1b) {
         if (b == 0x03) return KEY_CTRL_C;
         if (b == 0x04) return KEY_CTRL_D;
@@ -301,13 +328,14 @@ int LineEditor::readKey(std::string& text) {
     // an escape sequence, otherwise treat the ESC as a standalone keystroke.
     {
         struct pollfd pfd{STDIN_FILENO, POLLIN, 0};
+        // EINTR (external SIGINT) or timeout: ignore this keystroke, never EOF.
         if (poll(&pfd, 1, 120) <= 0) return KEY_IGNORE;
     }
-    if (read(STDIN_FILENO, &b, 1) <= 0) return KEY_IGNORE;
+    if (!readByte(b)) return KEY_IGNORE;
     if (b != '[') return KEY_IGNORE;
     std::string params;
     while (true) {
-        if (read(STDIN_FILENO, &b, 1) <= 0) return KEY_IGNORE;
+        if (!readByte(b)) return KEY_IGNORE;
         if (b >= 0x40 && b <= 0x7E) {
             if (b == 'A') return KEY_UP;
             if (b == 'B') return KEY_DOWN;
@@ -323,14 +351,14 @@ int LineEditor::readKey(std::string& text) {
                     std::string collected;
                     while (true) {
                         char c;
-                        if (read(STDIN_FILENO, &c, 1) <= 0) break;
+                        if (!readByte(c)) break;
                         if (c == 0x1b) {
                             char b2;
-                            if (read(STDIN_FILENO, &b2, 1) <= 0) break;
+                            if (!readByte(b2)) break;
                             if (b2 == '[') {
                                 std::string p2;
                                 while (true) {
-                                    if (read(STDIN_FILENO, &b2, 1) <= 0) break;
+                                    if (!readByte(b2)) break;
                                     if (b2 >= 0x40 && b2 <= 0x7E) {
                                         if (b2 == '~' && p2 == "201") {
                                             text = collected;

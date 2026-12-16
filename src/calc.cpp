@@ -15,6 +15,33 @@ static bool isIdentChar(char c) { return std::isalnum((unsigned char)c) || c == 
 // stack exhaustion on pathologically nested input.
 static constexpr int kMaxParseDepth = 256;
 
+// Maximum tokens per statement. Unary-'-' chains and '=' chains recurse the
+// parser once per token, and left-deep BinOp/'!' chains recurse eval once per
+// token, so a huge pasted line would otherwise exhaust the stack (SIGSEGV).
+// The cap turns those inputs into a clean "expression too long" error; it is
+// far beyond any sane expression. Kept equal to kMaxEvalDepth below.
+static constexpr size_t kMaxTokens = 4096;
+
+// Maximum live eval-descent depth. Every guarded eval node (BinOp/UnaryOp/
+// PostfixOp/Call) consumes at least one token, so a single statement can
+// never descend deeper than kMaxTokens — the cap only ever fires for nested
+// user-function recursion (callDepth cap 64 x deep bodies), which callDepth
+// alone does not bound. Equal to kMaxTokens with a strict > comparison: lone
+// statements never false-positive, and even sanitizer-inflated frames (measured
+// >1 KB each under ASAN) fit the 8 MB stack with >3 MB margin.
+static constexpr int kMaxEvalDepth = 4096;
+
+// RAII guard counting eval descent; throws a clean CalcError at the cap.
+// On the throw path the counter is decremented before throwing so the
+// destructor (not running for a failed construction) cannot double-decrement.
+struct EvalDepthGuard {
+    Context& ctx;
+    explicit EvalDepthGuard(Context& c) : ctx(c) {
+        if (++ctx.evalDepth > kMaxEvalDepth) { ctx.evalDepth--; throw CalcError("expression nested too deeply", 0); }
+    }
+    ~EvalDepthGuard() { ctx.evalDepth--; }
+};
+
 static bool startsValue(TokenType t) {
     return t == TokenType::Number || t == TokenType::Ident || t == TokenType::LParen;
 }
@@ -31,6 +58,9 @@ void Parser::tokenize() {
         char c = input_[i];
         if (c == ' ' || c == '\t') { col++; i++; continue; }
         if (c == '\n' || c == '\r') { col = 1; i++; continue; }
+        // Cap checked only where a token would be produced, so trailing
+        // whitespace after a maximal statement stays legal.
+        if (tokens_.size() >= kMaxTokens) throw CalcError("expression too long", col);
 
         size_t tokCol = col;
 
@@ -55,6 +85,10 @@ void Parser::tokenize() {
                 }
                 // strip the base prefix before converting
                 std::string digits = lex.substr(2);
+                if (digits.empty()) // "0x"/"0b"/"0o" alone are malformed, not zero
+                    throw CalcError(std::string("expected ") +
+                                    (isHex ? "hex" : isBin ? "binary" : "octal") +
+                                    " digits after '" + lex + "'", tokCol);
                 int base = isHex ? 16 : (isBin ? 2 : 8);
                 double v = 0;
                 for (char d : digits) {
@@ -252,9 +286,9 @@ std::unique_ptr<Expr> Parser::parsePrimary() {
             }
             if (!is(TokenType::RParen)) throw CalcError("expected ')'", peek().col);
             next();
-            return std::make_unique<Call>(t.text, std::move(args));
+            return std::make_unique<Call>(t.text, std::move(args), t.col);
         }
-        return std::make_unique<Var>(t.text);
+        return std::make_unique<Var>(t.text, t.col);
     }
     if (is(TokenType::LParen)) {
         next();
@@ -298,14 +332,16 @@ bool Context::isBuiltin(const std::string& name) const {
     return builtins.count(name) != 0;
 }
 
-double Context::lookup(const std::string& name) const {
+static std::string suggestName(const std::string& name, const Context& ctx);
+
+double Context::lookup(const std::string& name, size_t col) const {
     for (auto it = locals.rbegin(); it != locals.rend(); ++it) {
         auto f = it->find(name);
         if (f != it->end()) return f->second;
     }
     auto f = vars.find(name);
     if (f != vars.end()) return f->second;
-    throw CalcError("unknown variable: " + name, 0);
+    throw CalcError(suggestName(name, *this), col);
 }
 
 void Context::setVar(const std::string& name, double value) {
@@ -362,6 +398,7 @@ static double totientHelper(double value) {
 
 static double modpowHelper(double base, double exponent, double modulus) {
     if (!std::isfinite(base) || std::abs(base) > 9007199254740992.0) throw CalcError("modpow base is out of range", 0);
+    if (base != std::floor(base)) throw CalcError("modpow base must be an integer", 0); // no silent truncation
     long long b = (long long)base;
     long long e = wholeArg(exponent, 1000000000000ULL);
     long long m = wholeArg(modulus, 9007199254740992ULL);
@@ -404,20 +441,109 @@ static double poissonSumHelper(double kValue, double lambda) {
 static const std::map<std::string, int> builtinArgCount = {
     {"sqrt",1},{"sin",1},{"cos",1},{"tan",1},{"asin",1},{"acos",1},{"atan",1},
     {"cot",1},{"csc",1},{"sec",1},
-    {"log",1},{"ln",1},{"log2",1},{"exp",1},{"abs",1},{"floor",1},{"ceil",1},{"round",1},
-    {"pow",2},{"mod",2},{"hypot",2},{"gcd",2},{"lcm",2},{"cbrt",1},{"asinh",1},{"acosh",1},{"atanh",1},{"isprime",1},{"nextprime",1},{"prevprime",1},
-    {"clamp",3},{"sign",1},{"ncr",2},{"npr",2},{"fact",1},
+    {"ln",1},{"log2",1},{"exp",1},{"abs",1},{"floor",1},{"ceil",1},{"round",1},{"trunc",1},
+    {"pow",2},{"mod",2},{"hypot",2},{"cbrt",1},{"asinh",1},{"acosh",1},{"atanh",1},{"isprime",1},{"nextprime",1},{"prevprime",1},
+    {"clamp",3},{"sign",1},{"ncr",2},{"npr",2},{"fact",1},{"gamma",1},
+    // 2026 overhaul siblings (Pythonator mirrors): sinh/cosh/tanh, atan2, trunc
+    {"sinh",1},{"cosh",1},{"tanh",1},{"atan2",2},
     {"normpdf",3},{"normcdf",3},{"binompdf",3},{"binomcdf",3},{"poissonpdf",2},{"poissoncdf",2},
     {"logistic",1},{"erf",1},{"det2",4},{"det3",9},{"divcount",1},{"totient",1},
     {"modpow",3},{"floordiv",2},{"ceildiv",2}
 };
 
-// trial-division primality test: shared by isprime/nextprime/prevprime/factor
+// Functions evaluated outside builtinArgCount because they take a variable
+// number of arguments (or, for log, one *or two*): handled in Call::eval.
+// They must never be shadowable by a user definition either.
+static const std::set<std::string> specialFuns = {"min", "max", "mean", "gcd", "lcm", "log"};
+
+// trial-division primality test: shared by isprime/nextprime/prevprime
 static bool isprime_helper(long long n) {
     if (n < 2) return false;
     if (n == 2) return true;
     if ((n & 1) == 0) return false;
     for (long long d = 3; d <= n / d; d += 2) if (n % d == 0) return false;
+    return true;
+}
+
+// "Did you mean" for unknown names: bounded levenshtein over
+// vars+funcs+builtins, so typos point at the fix instead of a dead end.
+// Bounds: names under 3 chars match almost everything (noise), and the
+// levenshtein table is O(len(a)*len(b)) per candidate — an unbounded
+// identifier (paste can be megabytes) would hang the error path, so long
+// names get no suggestion at all. Short names (<=4 chars) only suggest
+// distance-1 hits; longer ones allow distance <=2.
+static int levDist(const std::string& a, const std::string& b) {
+    std::vector<int> prev(b.size() + 1), cur(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); j++) prev[j] = (int)j;
+    for (size_t i = 1; i <= a.size(); i++) {
+        cur[0] = (int)i;
+        for (size_t j = 1; j <= b.size(); j++) {
+            int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+            int m = prev[j] + 1;
+            if (cur[j - 1] + 1 < m) m = cur[j - 1] + 1;
+            if (prev[j - 1] + cost < m) m = prev[j - 1] + cost;
+            cur[j] = m;
+        }
+        prev.swap(cur);
+    }
+    return prev[b.size()];
+}
+
+static std::string suggestName(const std::string& name, const Context& ctx) {
+    if (name.size() < 3 || name.size() > 32) return "unknown name: " + name;
+    std::vector<std::string> cand;
+    for (auto& kv : ctx.vars) cand.push_back(kv.first);
+    for (auto& kv : ctx.funcs) cand.push_back(kv.first);
+    for (auto& kv : builtinArgCount) cand.push_back(kv.first);
+    for (auto& s : specialFuns) cand.push_back(s);
+    std::sort(cand.begin(), cand.end());
+    cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+    std::string best; int bestD = (name.size() <= 4) ? 2 : 3; // exclusive bound: short names only distance 1
+    for (auto& c : cand) {
+        // levenshtein is at least the length gap; skip candidates that cannot win.
+        int gap = (int)c.size() > (int)name.size() ? (int)c.size() - (int)name.size() : (int)name.size() - (int)c.size();
+        if (gap > bestD) continue;
+        int d = levDist(name, c);
+        if (d < bestD) { bestD = d; best = c; }
+    }
+    return "unknown name: " + name + (best.empty() ? std::string()
+        : " (did you mean '" + best + "'? type 'help' for commands)");
+}
+
+// Binary gcd core shared by the variadic gcd/lcm: Euclid over fmod with a
+// 0.5 cutoff so floating-point noise in the inputs cannot spin the loop.
+static double gcdPair(double x, double y) {
+    x = std::abs(x); y = std::abs(y);
+    while (y > 0.5) { double t = std::fmod(x, y); x = y; y = t; }
+    return x;
+}
+
+// Exact combinatorics: C(n,i+1) = C(n,i)*(n-i)/(i+1) and P(n,i+1) =
+// P(n,i)*(n-i) stay whole at every step, so a 128-bit accumulator keeps the
+// result exact while it fits (the old double loop rounded at every step and
+// drifted by whole units — e.g. ncr(56,24)). On 128-bit overflow returns
+// false and the caller falls back to the old double loop, preserving the
+// previous behavior (including inf) for astronomically large results.
+static bool ncrExact(long long n, long long r, double& out) {
+    unsigned __int128 acc = 1;
+    for (long long i = 0; i < r; i++) {
+        unsigned __int128 f = (unsigned __int128)(unsigned long long)(n - i);
+        unsigned __int128 prod = acc * f;
+        if (f != 0 && prod / f != acc) return false; // product exceeded 128 bits
+        acc = prod / (unsigned __int128)(unsigned long long)(i + 1); // always exact
+    }
+    out = (double)acc;
+    return true;
+}
+static bool nprExact(long long n, long long r, double& out) {
+    unsigned __int128 acc = 1;
+    for (long long i = 0; i < r; i++) {
+        unsigned __int128 f = (unsigned __int128)(unsigned long long)(n - i);
+        unsigned __int128 prod = acc * f;
+        if (f != 0 && prod / f != acc) return false; // product exceeded 128 bits
+        acc = prod;
+    }
+    out = (double)acc;
     return true;
 }
 
@@ -450,7 +576,12 @@ static double callBuiltin(Context& ctx, const std::string& name, const std::vect
     if (name == "asin") { if (a0 < -1 || a0 > 1) throw CalcError("asin out of range", 0); return fromRad(std::asin(a0)); }
     if (name == "acos") { if (a0 < -1 || a0 > 1) throw CalcError("acos out of range", 0); return fromRad(std::acos(a0)); }
     if (name == "atan") return fromRad(std::atan(a0));
-    if (name == "log") { if (a0 <= 0) throw CalcError("log of non-positive number", 0); return std::log10(a0); }
+    if (name == "atan2") return fromRad(std::atan2(a0, a1)); // atan2(y, x), angle unit follows ctx
+    if (name == "sinh") return std::sinh(a0);
+    if (name == "cosh") return std::cosh(a0);
+    if (name == "tanh") return std::tanh(a0);
+    if (name == "trunc") return std::trunc(a0);
+    // log(x) / log(x, base) live in the variadic path of Call::eval now.
     if (name == "ln") { if (a0 <= 0) throw CalcError("ln of non-positive number", 0); return std::log(a0); }
     if (name == "exp") return std::exp(a0);
     if (name == "abs") return std::abs(a0);
@@ -464,12 +595,18 @@ static double callBuiltin(Context& ctx, const std::string& name, const std::vect
     }
     if (name == "hypot") return std::hypot(a0, a1);
     if (name == "log2") { if (a0 <= 0) throw CalcError("log2 of non-positive number", 0); return std::log2(a0); }
+    if (name == "gamma") {
+        // Gamma extends factorial (gamma(n+1) = n!), but has simple poles at
+        // 0 and the negative integers — there the value is undefined.
+        if (std::isfinite(a0) && a0 <= 0 && a0 == std::floor(a0))
+            throw CalcError("gamma has poles at non-positive integers", 0);
+        return std::tgamma(a0);
+    }
     if (name == "cot") { double t = std::tan(toRad(a0)); if (t == 0.0) throw CalcError("cot of a zero tangent point", 0); return 1.0 / t; }
     if (name == "csc") { double t = std::sin(toRad(a0)); if (t == 0.0) throw CalcError("csc of a zero sine point", 0); return 1.0 / t; }
     if (name == "sec") { double t = std::cos(toRad(a0)); if (t == 0.0) throw CalcError("sec of a zero cos point", 0); return 1.0 / t; }
-    if (name == "gcd") { double x = std::abs(a0), y = std::abs(a1); while (y > 0.5) { double t = std::fmod(x, y); x = y; y = t; } return x; }
-    if (name == "lcm") { double g = 1; { double x = std::abs(a0), y = std::abs(a1); while (y > 0.5) { double t = std::fmod(x, y); x = y; y = t; } g = x; } return (g == 0.0) ? 0.0 : std::abs(a0 * a1) / g; }
-    // min/max are variadic — handled in Call::eval above
+    // gcd/lcm are variadic — folded over gcdPair in Call::eval
+    // min/max are variadic — handled in Call::eval
     if (name == "clamp") { return (a0 < a1) ? a1 : (a0 > a2 ? a2 : a0); }
     if (name == "sign") return (a0 > 0) - (a0 < 0) + 0.0;
     if (name == "ncr") {
@@ -477,15 +614,22 @@ static double callBuiltin(Context& ctx, const std::string& name, const std::vect
         if (a0 > 9007199254740992.0) throw CalcError("ncr: n too large", 0);
         double r = std::min(a1, a0 - a1); // C(n, r) === C(n, n - r)
         if (r > 1e6) throw CalcError("ncr: r too large", 0);
-        double out = 1;
-        for (double i = 0; i < r; i++) { out *= (a0 - i); out /= (i + 1); }
+        double out = 0;
+        if (ncrExact((long long)a0, (long long)r, out)) return out;
+        out = 1; // 128-bit overflow: old double loop, same behavior as before
+        for (long long i = 0; i < (long long)r; i++) { out *= (a0 - (double)i); out /= ((double)i + 1.0); }
         return out;
     }
     if (name == "npr") {
         if (a0 < 0 || a1 < 0 || a0 < a1 || a0 != std::floor(a0) || a1 != std::floor(a1)) throw CalcError("npr: n and r must be non-negative integers, n >= r", 0);
         if (a1 > 1e6) throw CalcError("npr: r too large", 0);
+        if (a0 <= 9007199254740992.0) {
+            double out = 0;
+            if (nprExact((long long)a0, (long long)a1, out)) return out;
+        }
+        // n beyond exact-integer range or 128-bit overflow: old double loop.
         double out = 1;
-        for (double i = 0; i < a1; i++) out *= (a0 - i);
+        for (long long i = 0; i < (long long)a1; i++) out *= (a0 - (double)i);
         return out;
     }
     if (name == "fact") { if (a0 < 0 || a0 != std::floor(a0) || a0 > 170) throw CalcError("fact: n must be a non-negative integer <= 170", 0); return factorial(a0); }
@@ -524,8 +668,8 @@ static double callBuiltin(Context& ctx, const std::string& name, const std::vect
     if (name == "logistic") return 1.0 / (1.0 + std::exp(-a0));
     if (name == "erf") return std::erf(a0);
     if (name == "det2") {
-        double c = a.size() > 3 ? a[3] : 0;
-        return a0 * c - a1 * a2;
+        // rows: a b / c d  ->  a*d - b*c (arity is enforced above: exactly 4)
+        return a[0] * a[3] - a[1] * a[2];
     }
     if (name == "det3") {
         // rows: a b c / d e f / g h i
@@ -550,12 +694,13 @@ static double callBuiltin(Context& ctx, const std::string& name, const std::vect
     if (name == "isprime") { if (std::abs(a0) > 1e12) throw CalcError("isprime out of range", 0); if (a0 != std::floor(a0)) throw CalcError("isprime expects an integer", 0); long long n = (long long)std::floor(std::abs(a0)); if (n < 2) return 0.0; if (n == 2) return 1.0; if ((n & 1) == 0) return 0.0; for (long long d = 3; d <= n / d; d += 2) { if (n % d == 0) return 0.0; } return 1.0; }
     if (name == "nextprime") { if (std::abs(a0) > 1e12) throw CalcError("nextprime out of range", 0); long long n = (long long)std::floor(std::abs(a0)) + 1; if (n <= 2) return 2.0; if ((n & 1) == 0) n++; while (!isprime_helper(n)) { n += 2; if (n > 1000000000000) throw CalcError("nextprime out of range", 0); } return (double)n; }
     if (name == "prevprime") { if (std::abs(a0) > 1e12) throw CalcError("prevprime out of range", 0); if (a0 < 2) throw CalcError("prevprime: no prime strictly before argument", 0); long long n = (long long)std::ceil(a0) - 1; if (n < 2) { throw CalcError("prevprime: no prime strictly before argument", 0); } if (n == 2) return 2.0; if ((n & 1) == 0) n--; while (!isprime_helper(n)) { n -= 2; if (n < 2) throw CalcError("prevprime: no prime strictly before argument", 0); } return (double)n; }
-    throw CalcError("unknown function: " + name, 0);
+    throw CalcError(suggestName(name, ctx), 0);
 }
 
-double Var::eval(Context& ctx) const { return ctx.lookup(name_); }
+double Var::eval(Context& ctx) const { return ctx.lookup(name_, col_); }
 
 double BinOp::eval(Context& ctx) const {
+    EvalDepthGuard guard(ctx);
     if (op_ == '=') {
         double rv = r_->eval(ctx);
         return rv; // side effects handled by evalStmt
@@ -582,17 +727,20 @@ double BinOp::eval(Context& ctx) const {
 }
 
 double UnaryOp::eval(Context& ctx) const {
+    EvalDepthGuard guard(ctx);
     if (op_ == '-') return -operand_->eval(ctx);
     throw CalcError("unknown unary operator", 0);
 }
 
 double PostfixOp::eval(Context& ctx) const {
+    EvalDepthGuard guard(ctx);
     double v = operand_->eval(ctx);
     if (kind_ == '!') return factorial(v);
     return v / 100.0;
 }
 
 double Call::eval(Context& ctx) const {
+    EvalDepthGuard guard(ctx);
     std::vector<double> argVals;
     argVals.reserve(args_.size());
     for (auto& a : args_) argVals.push_back(a->eval(ctx));
@@ -600,15 +748,68 @@ double Call::eval(Context& ctx) const {
     auto bf = builtinArgCount.find(name_);
     if (bf != builtinArgCount.end()) return callBuiltin(ctx, name_, argVals);
 
-    if (name_ == "min" || name_ == "max") {
+    if (specialFuns.count(name_)) {
         if (argVals.empty()) throw CalcError("function " + name_ + " expects at least 1 argument", 0);
+        if (name_ == "mean") {
+            double s = 0;
+            for (double v : argVals) s += v;
+            return s / (double)argVals.size();
+        }
+        if (name_ == "gcd" || name_ == "lcm") {
+            // Pairwise fold; any zero argument makes the lcm zero.
+            if (name_ == "gcd") {
+                double g = std::abs(argVals[0]);
+                for (size_t i = 1; i < argVals.size(); i++) g = gcdPair(g, argVals[i]);
+                return g;
+            }
+            for (double v : argVals) if (v == 0.0) return 0.0;
+            double l = std::abs(argVals[0]);
+            for (size_t i = 1; i < argVals.size(); i++) {
+                double g = gcdPair(l, argVals[i]);
+                l = (g == 0.0) ? 0.0 : std::abs(l * argVals[i]) / g;
+            }
+            return l;
+        }
+        if (name_ == "log") {
+            if (argVals.size() == 1) {
+                if (argVals[0] <= 0) throw CalcError("log of non-positive number", 0);
+                return std::log10(argVals[0]);
+            }
+            if (argVals.size() > 2) throw CalcError("function log takes log(x) or log(x, base)", 0);
+            if (argVals[0] <= 0) throw CalcError("log of non-positive number", 0);
+            if (argVals[1] <= 0 || argVals[1] == 1.0) throw CalcError("log base must be positive and not 1", 0);
+            return std::log(argVals[0]) / std::log(argVals[1]);
+        }
         double r = argVals[0];
         for (size_t i = 1; i < argVals.size(); i++)
             r = (name_ == "min") ? std::min(r, argVals[i]) : std::max(r, argVals[i]);
         return r;
     }
 
+    // User functions come BEFORE the variable implicit-multiplication check:
+    // a defined function must not be shadowed by a same-named variable
+    // (`f(x)=x^2; f=5` still calls f — the old order let f(3) become 5*3).
+    // Parameter frame, depth cap 64. The guard restores the frame and depth
+    // even when the body throws (e.g. sqrt of a negative) — otherwise every
+    // failed call permanently leaks a stack frame.
+    auto ff = ctx.funcs.find(name_);
+    if (ff != ctx.funcs.end()) {
+        const UserFunc& uf = ff->second;
+        if ((int)argVals.size() != (int)uf.params.size())
+            throw CalcError("function " + name_ + " expects " + std::to_string(uf.params.size()) + " argument(s)", col_);
+        if (ctx.callDepth >= 64) throw CalcError("recursion too deep", 0);
+        ctx.callDepth++;
+        ctx.pushFrame();
+        struct FrameGuard {
+            Context& c;
+            ~FrameGuard() { c.popFrame(); c.callDepth--; }
+        } guard{ctx};
+        for (size_t i = 0; i < uf.params.size(); i++) ctx.setVar(uf.params[i], argVals[i]);
+        return uf.body->eval(ctx);
+    }
+
     // implicit multiplication: variable followed by parenthesized args, e.g. x(3) = x * 3
+    // (only reached when no user function owns the name)
     for (auto it = ctx.locals.rbegin(); it != ctx.locals.rend(); ++it) {
         auto lf = it->find(name_);
         if (lf != it->end()) {
@@ -624,26 +825,7 @@ double Call::eval(Context& ctx) const {
         return r;
     }
 
-    // user function: parameter frame, depth cap 64. The guard restores the
-    // frame and depth even when the body throws (e.g. sqrt of a negative) —
-    // otherwise every failed call permanently leaks a stack frame.
-    auto ff = ctx.funcs.find(name_);
-    if (ff != ctx.funcs.end()) {
-        const UserFunc& uf = ff->second;
-        if ((int)argVals.size() != (int)uf.params.size())
-            throw CalcError("function " + name_ + " expects " + std::to_string(uf.params.size()) + " argument(s)", 0);
-        if (ctx.callDepth >= 64) throw CalcError("recursion too deep", 0);
-        ctx.callDepth++;
-        ctx.pushFrame();
-        struct FrameGuard {
-            Context& c;
-            ~FrameGuard() { c.popFrame(); c.callDepth--; }
-        } guard{ctx};
-        for (size_t i = 0; i < uf.params.size(); i++) ctx.setVar(uf.params[i], argVals[i]);
-        return uf.body->eval(ctx);
-    }
-
-    throw CalcError("unknown function: " + name_, 0);
+    throw CalcError(suggestName(name_, ctx), col_);
 }
 
 double evalStmt(const std::string& input, Context& ctx) {
@@ -655,6 +837,11 @@ double evalStmt(const std::string& input, Context& ctx) {
         if (auto* v = dynamic_cast<Var*>(b->left())) {
             if (ctx.isBuiltin(v->name()))
                 throw CalcError("cannot assign to built-in constant: " + v->name(), 0);
+            // Function names are not assignable either: sqrt(4) keeps calling
+            // the builtin, so a variable of the same name would silently mean
+            // two different things (bare `sqrt` vs `sqrt(...)`).
+            if (builtinArgCount.count(v->name()) || specialFuns.count(v->name()))
+                throw CalcError("cannot assign to built-in function: " + v->name(), 0);
             double val = b->right()->eval(ctx);
             ctx.setVar(v->name(), val);
             ctx.vars["ans"] = val;
@@ -662,10 +849,10 @@ double evalStmt(const std::string& input, Context& ctx) {
         }
         if (auto* call = dynamic_cast<Call*>(b->left())) {
             // A built-in name can never be reached through ctx.funcs (Call::eval
-            // checks builtins/min/max first), so accepting the definition would
+            // checks builtins/specialFuns first), so accepting the definition would
             // leave a dead function the user thinks is active.
             const std::string& fname = call->name();
-            if (ctx.isBuiltin(fname) || builtinArgCount.count(fname) || fname == "min" || fname == "max")
+            if (ctx.isBuiltin(fname) || builtinArgCount.count(fname) || specialFuns.count(fname))
                 throw CalcError("cannot redefine built-in: " + fname, 0);
             std::vector<std::string> params;
             for (auto& a : call->args()) {
@@ -693,13 +880,32 @@ double evalLine(const std::string& input, Context& ctx) {
         size_t a = stmt.find_first_not_of(" \t\r\n");
         size_t b = stmt.find_last_not_of(" \t\r\n");
         if (a != std::string::npos) {
+            // Parser columns are 1-based inside the trimmed statement; shift
+            // them onto the full line so the caret lands on the right token
+            // for statements after the first ("1+1; zz" must underline zz).
+            size_t offset = start + a;
             stmt = stmt.substr(a, b - a + 1);
-            last = evalStmt(stmt, ctx);
+            try {
+                last = evalStmt(stmt, ctx);
+            } catch (CalcError e) {
+                if (e.col > 0) e.col += offset;
+                throw e; // not `throw;` — that would rethrow the ORIGINAL object, losing the offset
+            }
         }
         if (sc == std::string::npos) break;
         start = sc + 1;
     }
     return last;
+}
+
+bool hasStatements(const std::string& input) {
+    return input.find_first_not_of(" \t\r\n;") != std::string::npos;
+}
+
+std::map<std::string, int> builtinFunctionTable() {
+    std::map<std::string, int> table = builtinArgCount;
+    for (const auto& name : specialFuns) table[name] = -1; // variadic
+    return table;
 }
 
 // ---------- formatting ----------

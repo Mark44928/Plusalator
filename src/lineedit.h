@@ -18,6 +18,10 @@ public:
     // Right-aligned status rendered on the active line (dim). Set before each edit().
     void setRightStatus(const std::string& s) { rightStatus_ = s; }
 
+    // Terminal cells occupied by s[0..end) — used by main.cpp to align error
+    // carets (parser columns count bytes; terminals count rendered cells).
+    static size_t cellsBefore(const std::string& s, size_t end);
+
     // Transient state (e.g. buffer just cleared): redraw renders a dim prompt with a
     // short dim rule above it.
     void setTransient(bool t) { transient_ = t; }

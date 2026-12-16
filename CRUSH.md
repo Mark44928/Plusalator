@@ -6,7 +6,7 @@ embedded figlet banner in src/banner.h.
 
 # Commands
 - Build/run/gate: `make` (build plusalator), `make run` (run with TMPDIR), `make check`
-  (`tests/test.sh` 190 engine/fuzz+REPL assertions + `clang++ -fsyntax-only src/calc.cpp src/main.cpp`),
+  (`tests/test.sh` 311 engine/fuzz+REPL assertions + `clang++ -fsyntax-only src/calc.cpp src/main.cpp`),
   `make clean`, `make install` (honors $PREFIX; Termux $PREFIX auto-set), `make banner`
   (regenerate src/banner.h via figlet).
 - Single expression headlessly: `./plusalator --eval "<expr>"` (bare output, exit 0 even on
@@ -22,6 +22,11 @@ embedded figlet banner in src/banner.h.
 - User functions: the body AST is cloned once at definition (`b->right()->clone()`
   in `evalStmt`, `src/calc.cpp:452`) and shared by every call; callDepth cap 64,
   graceful "recursion too deep", never a stack crash.
+- Name resolution order in `Call::eval`: builtins → variadic specialFuns
+  (min/max/mean/gcd/lcm/log) → user functions → variable implicit multiplication.
+  A defined function must never be shadowed by a same-named variable.
+- `ncr`/`npr` accumulate in exact 128-bit integer arithmetic while the result
+  fits; only on 128-bit overflow do they fall back to the double loop.
 - NEVER crash/hang — fuzz-gate (`tests/test.sh` fuzz loop) before any milestone claim.
 - `--eval` output = machine-readable bare lines only (number or caret+error).
 
@@ -31,13 +36,17 @@ embedded figlet banner in src/banner.h.
 - Bracketed paste inserts literally, never auto-executes.
 - Transient prompt: full ornament ⟨ plusa ⟩ ➤ on active line only; executed lines redraw
   dim `⟨ ·· ⟩ ➤ <input>`; Ctrl+C clear shows dim transient prompt with short dim rule above.
-- Commands: `help` `vars` `funcs` `history` `clear` `theme` (list) `settings` (switch theme)
+- Commands: `help` `vars` `funcs` `builtins` (every built-in fn + arity) `history` `clear`
+  `theme` (list) `settings` (switch theme)
   `ans` (last answer) `constants` (built-ins) `reset` (clear user vars/funcs) `del <name>`
   (remove var/func) `config` (config path + active theme) `version` / `about`
   `quit`/`exit`/`q`.
+- Multi-line continuation: a line with unbalanced `(` stays open at a dim `... ` prompt
+  until parens balance (lines join with single spaces, so error carets stay aligned);
+  an empty continuation line cancels the whole entry.
 - v1.2.0 commands: `ms <expr>` / `mr` / `m+` / `m-` / `mc` (memory slots — `mr` feeds
   `ans`), `deg` / `rad` / `grad` (angle unit for trig + inverse trig), `mode
-  <dec|hex|bin|sci>` (output radix; hex/bin only for integral values). All three
+  <dec|hex|oct|bin|sci>` (output radix; hex/oct/bin only for integral values). All three
   persist via `saveSettings()` (theme+angle+mode in one KEY=VALUE config) and are
   restored on launch.
 - No-argument commands (ans, vars, theme, ...) with trailing text evaluate as
@@ -52,7 +61,7 @@ embedded figlet banner in src/banner.h.
 - Right-side dim status on line 1: theme · N vars · M funcs (+ `· deg|hex|M`
   when non-default); 20 themes: greenit (default), mono, ocean, ember, sakura,
   midnight, nord, catppuccin, tokyonight, dracula, gruvbox, solarized, cyberpunk,
-  matrix, sunset, aurora, neon, retro, bluney; `settings` switches theme and persists
+  matrix, sunset, aurora, neon, retro, bluney, yellen; `settings` switches theme and persists
   theme + angle unit + output radix to `$HOME/.config/plusalator/config`. ESC alone
   is ignored by the editor (Ctrl+C clears the buffer, Ctrl+D exits).
 

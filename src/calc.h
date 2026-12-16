@@ -46,11 +46,12 @@ public:
 
 class Var final : public Expr {
     std::string name_;
+    size_t col_ = 1; // 1-based source column of the identifier (error caret)
 public:
-    explicit Var(std::string n) : name_(std::move(n)) {}
+    Var(std::string n, size_t col = 1) : name_(std::move(n)), col_(col) {}
     const std::string& name() const { return name_; }
     double eval(Context& ctx) const override;
-    std::unique_ptr<Expr> clone() const override { return std::make_unique<Var>(name_); }
+    std::unique_ptr<Expr> clone() const override { return std::make_unique<Var>(name_, col_); }
 };
 
 class BinOp final : public Expr {
@@ -99,9 +100,10 @@ public:
 class Call final : public Expr {
     std::string name_;
     std::vector<std::unique_ptr<Expr>> args_;
+    size_t col_ = 1; // 1-based source column of the callee (error caret)
 public:
-    Call(std::string name, std::vector<std::unique_ptr<Expr>> args)
-        : name_(std::move(name)), args_(std::move(args)) {}
+    Call(std::string name, std::vector<std::unique_ptr<Expr>> args, size_t col = 1)
+        : name_(std::move(name)), args_(std::move(args)), col_(col) {}
     const std::string& name() const { return name_; }
     const std::vector<std::unique_ptr<Expr>>& args() const { return args_; }
     double eval(Context& ctx) const override;
@@ -109,7 +111,7 @@ public:
         std::vector<std::unique_ptr<Expr>> ca;
         ca.reserve(args_.size());
         for (auto& a : args_) ca.push_back(a->clone());
-        return std::make_unique<Call>(name_, std::move(ca));
+        return std::make_unique<Call>(name_, std::move(ca), col_);
     }
 };
 
@@ -127,13 +129,18 @@ public:
     std::vector<std::map<std::string, double>> locals;
     std::map<std::string, UserFunc> funcs;
     int callDepth = 0;
+    // Live expression-evaluation descent depth. callDepth alone does not bound
+    // eval recursion: nested user-function bodies can multiply chain depth.
+    int evalDepth = 0;
 
     // Angle unit for trig functions and their inverses (deg/rad/grad).
     enum class Angle { DEG, RAD, GRAD };
     Angle angle = Angle::RAD;
 
     Context();
-    double lookup(const std::string& name) const;
+    // col (1-based) is where the identifier appeared in the source; it is
+    // passed to the "unknown name" error so the caret lands on the token.
+    double lookup(const std::string& name, size_t col = 0) const;
     void setVar(const std::string& name, double value);
     void pushFrame();
     void popFrame();
@@ -168,7 +175,16 @@ public:
 // and function definition side effects. Returns the statement's value.
 double evalStmt(const std::string& input, Context& ctx);
 
+// Every built-in function: fixed-arity ones map name -> argc, variadic ones
+// (min/max/mean/gcd/lcm/log) map name -> -1. Used by the `builtins` command.
+std::map<std::string, int> builtinFunctionTable();
+
 // Evaluate a full input line, splitting on ';', returning the last result.
 double evalLine(const std::string& input, Context& ctx);
+
+// True when the input holds at least one statement (anything other than
+// whitespace and ';' separators). Used to make empty lines a silent no-op
+// instead of fabricating a 0 result.
+bool hasStatements(const std::string& input);
 
 std::string formatNumber(double v);

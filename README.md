@@ -69,16 +69,20 @@ remove the recorded binary.
 - Implicit multiplication: `2x`, `2(3+4)`, `(2+3)(4+5)`, `2sin(pi/2)`, `3pi`, `x(3)`, `-2x`.
   Never between two numbers (`"2 3"` is a syntax error with a caret).
 - Number literals: `0x` hex, `0b` binary, `0o` octal.
-- Built-ins (radians by default; `deg`/`rad`/`grad` switch the unit for trig and inverse trig): `sqrt`, `cbrt`, `sin`, `cos`, `tan`, `cot`, `csc`, `sec`, `asin`, `acos`, `atan`,
-  `asinh`, `acosh`, `atanh`, `log`, `log2`, `ln`, `exp`, `abs`, `floor`, `ceil`, `round`, `sign`,
+- Built-ins (radians by default; `deg`/`rad`/`grad` switch the unit for trig and inverse trig): `sqrt`, `cbrt`, `sin`, `cos`, `tan`, `cot`, `csc`, `sec`, `asin`, `acos`, `atan`, `atan2(y,x)`,
+  `asinh`, `acosh`, `atanh`, `sinh`, `cosh`, `tanh`, `log(x)` or `log(x, base)`, `log2`, `ln`, `exp`, `abs`, `floor`, `ceil`, `round`, `trunc`, `sign`, `gamma(x)`,
   `isprime(x)` (1 if prime), `nextprime(n)`, `prevprime(n)` (the primes strictly after/before n),
-  `min`, `max`, `clamp(x, lo, hi)`, `gcd`, `lcm`, `pow(b,e)`, `mod(x,y)`, `hypot(a,b)`,
-  `ncr(n,r)` (combinations), `npr(n,r)` (permutations),
-  `fact(n)` (factorial as a function form of `!`).
+  `min`, `max`, `mean` (all variadic), `clamp(x, lo, hi)`, `gcd`/`lcm` (any number of arguments), `pow(b,e)`, `mod(x,y)`, `hypot(a,b)`,
+  `ncr(n,r)` (combinations) and `npr(n,r)` (permutations) — accumulated in exact 128-bit integer
+  arithmetic while the result fits, so large values stay precise,
+  `fact(n)` (factorial as a function form of `!`); `gamma(x)` extends it to the full gamma function.
+  Type `builtins` in the REPL for the complete list with arities.
 - Constants, grouped and listed by `constants`: geometry (`pi`, `tau`, `phi`), mechanics (`grav`, `G`), thermodynamics (`kB`, `R`, `NA`, `c`, `h`, `hbar`, `sigma`), electromagnetism (`eps0`, `mu0`), atom/masses (`u`, `m_e`, `m_p`, `e`), and `ans` = last result.
 - Assignment `x=5`; user functions `f(x)=x^2+1` (body cloned once at definition, depth cap 64,
-  graceful "recursion too deep", never a stack crash).
-- Errors print a caret under the offending token, exit code 0, never crash/hang (fuzz-gated).
+  graceful "recursion too deep", never a stack crash). A defined function always wins over a
+  same-named variable: `f(x)=x^2; f=5` still calls `f(3)` as a function.
+- Errors print a caret under the offending token — unknown names also get a "did you mean …?"
+  suggestion — exit code 0, never crash/hang (fuzz-gated).
 
 On startup, a dim tip reminds you to type `help` for commands. Type any expression to
 calculate immediately. The REPL supports raw-mode line editing on TTYs with full
@@ -100,6 +104,10 @@ factorize 360        # or `factors` — prints 360 = 2 × 2 × 2 × 3 × 3 × 5
   - Control: Ctrl+C (clears buffer, never exits), Ctrl+D (quits on empty buffer), Ctrl+L (clear screen + redraw the prompt)
   - Autocomplete: Ctrl+F (accept ghost suggestion)
 - **Prefix history:** Up/Down cycle history entries starting with the current buffer prefix (empty buffer = full history)
+- **Persistent history:** every session is appended to `$HOME/.plusalator_history` (capped at 200 entries), so Up-arrow and `history` survive restarts
+- **Multi-line continuation:** a line with an unbalanced `(` stays open — keep typing at the dim
+  `... ` prompt until the parens balance, then it evaluates as one expression. An empty continuation
+  line cancels the entry.
 - **Ghost autosuggest** (fish-style): dim history suffix after the cursor; accept with Right (at end) or Ctrl+F
 - **Bracketed paste:** inserted literally, never auto-executes
 - **Transient prompt:** full ornament `⟨ plusa ⟩ ➤` on the active line only; after Enter the line redraws
@@ -116,7 +124,7 @@ factorize 360        # or `factors` — prints 360 = 2 × 2 × 2 × 3 × 3 × 5
 - **Result:** `= <value>`, bold number, 12 significant figures, trailing zeros trimmed, integers bare
 - **Error:** caret line under the offending token; next prompt glyph flashes rose once
 - **Banner:** embedded figlet output, rows colored with a top→bottom gradient at runtime
-- **Themes:** 19 built-in truecolor themes (6 hex colors each: prompt/result/error/hint/rule/accent):
+- **Themes:** 20 built-in truecolor themes (6 hex colors each: prompt/result/error/hint/rule/accent):
   - **greenit** (default) — vibrant green on dark background
   - **mono** — clean monochrome grayscale
   - **ocean** — bright blue/cyan palette
@@ -136,6 +144,7 @@ factorize 360        # or `factors` — prints 360 = 2 × 2 × 2 × 3 × 3 × 5
   - **neon** — bright glowing colors
   - **retro** — CRT monitor aesthetic (amber on dark)
   - **bluney** — calm blue family theme
+  - **yellen** — warm yellow/gold highlight theme
 - **Theme commands:** `theme` lists themes with color swatches; `settings` provides interactive
   menu to switch theme and saves to `$HOME/.config/plusalator/config` for persistence
 - **Color control:** `NO_COLOR` environment variable or `TERM=dumb` strips all ANSI formatting
@@ -148,6 +157,7 @@ factorize 360        # or `factors` — prints 360 = 2 × 2 × 2 × 3 × 3 × 5
 | `help` | Show help box (boxed two-column layout) |
 | `vars` | List all variables and their values |
 | `funcs` | List user-defined functions with signatures |
+| `builtins` | List every built-in function with its arity (`1+` = variadic) |
 | `history` | Show command history |
 | `export vars\|history [path]` | **new** — write variables or history to CSV |
 | `plot <f(x)>[,<g(x)>] [xmin xmax]` | **new** — ASCII plot; comma overlays up to 3 curves |
@@ -164,7 +174,7 @@ factorize 360        # or `factors` — prints 360 = 2 × 2 × 2 × 3 × 3 × 5
 | `m+ <expr>` / `m- <expr>` | **new** — add / subtract from memory |
 | `mc` | **new** — clear memory |
 | `deg` / `rad` / `grad` | **new** — angle unit for trig and inverse trig |
-| `mode <dec\|hex\|bin\|sci>` | **new** — output radix (hex/bin apply to integers) |
+| `mode <dec\|hex\|oct\|bin\|sci>` | **new** — output radix (hex/oct/bin apply to integers) |
 | `constants` | List built-in constants (pi, tau, e, phi) |
 | `reset` | Clear user variables and functions |
 | `del <name>` | Delete a variable or function |
@@ -173,13 +183,14 @@ factorize 360        # or `factors` — prints 360 = 2 × 2 × 2 × 3 × 3 × 5
 | `quit` / `exit` / `q` | Exit the REPL |
 
 All commands are case-sensitive. Assigning over a built-in constant (`pi=5`)
-is rejected — built-in definitions win over user assignment.
+or a built-in function name (`sqrt=5`) is rejected — built-in definitions win
+over user assignment.
 
 ### v1.2.0 notes
 
 - Memory, angle unit and output radix persist in `~/.config/plusalator/config`
   and are restored on the next launch.
-- `mode hex` / `mode bin` format integers as `0xff` / `0b101`; non-integers
+- `mode hex` / `mode oct` / `mode bin` format integers as `0xff` / `0o17` / `0b101`; non-integers
   always stay decimal so no precision is lost. `mode sci` switches every result
   to scientific notation.
 - The status line shows the active angle unit (`· deg`), radix (`· hex`) and
@@ -189,6 +200,25 @@ is rejected — built-in definitions win over user assignment.
 - Bare-number display law enforced: results never leak exponent notation for
   readable magnitudes (`0.000001`, not `1e-06`), integers print in full
   (`100000000000000000000`, not `1e+20`), and `-0` prints as `0`.
+
+### 2026 overhaul notes
+
+- **Two audit bugs fixed.** (1) A user-defined function is no longer shadowed by a
+  same-named variable: `f(x)=x^2; f=5` still calls `f(3)` as a function (user functions
+  are now resolved before the variable implicit-multiplication rule). (2) `ncr`/`npr`
+  accumulate in exact 128-bit integer arithmetic while the result fits — `ncr(56,24)`
+  used to come out one whole unit high; it is now exact (`4355031703297275`).
+- **New built-ins:** `sinh`/`cosh`/`tanh`, `atan2(y,x)`, `trunc`, variadic `mean`,
+  `gamma(x)`, `log(x, base)` for any base, and n-ary `gcd`/`lcm`.
+- **`mode oct`** joins hex/bin/sci: integers print as `0o17`, non-integers stay decimal,
+  and the choice persists like the other modes.
+- **Better errors:** unknown names carry the caret on the offending token and suggest
+  the closest known name ("did you mean 'sqrt'?").
+- **`builtins` command** lists every built-in function with its arity.
+- **Multi-line continuation:** an open `(` keeps the expression alive across REPL lines
+  (dim `... ` prompt); an empty continuation line cancels the entry.
+- `plot`/`table` range arguments are now strictly parsed — trailing junk like `12abc`
+  no longer masquerades as a number.
 
 ### v1.6.0 notes
 
@@ -245,7 +275,8 @@ All modes exit with code 0, even on calculation errors.
 
 The line editor, ghost autosuggest, transient prompt, and bracketed paste require a
 TTY and are not testable via `--eval`. When stdin is not a TTY, `getline` is used
-instead, so history/editing features are unavailable. UTF-8 cursor movement is by byte
+instead, so raw-mode editing features are unavailable (persistent history still loads
+and saves). UTF-8 cursor movement is by byte
 (adequate for ASCII calc input); very long lines do not wrap. Screen size is detected
 via `TIOCGWINSZ` (falls back to 80 columns).
 

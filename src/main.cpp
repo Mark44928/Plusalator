@@ -86,8 +86,19 @@ static void printCaretError(const std::string& input, const CalcError& err) {
     size_t col = err.col;
     if (col < 1) col = 1;
     if (col > input.size() + 1) col = input.size() + 1;
-    std::cout << std::string(col - 1, ' ') << "^\n";
+    // Parser columns count bytes; the echoed line renders UTF-8, so the caret
+    // must count terminal cells (multibyte/wide chars shift it otherwise).
+    std::cout << std::string(LineEditor::cellsBefore(input, col - 1), ' ') << "^\n";
     std::cout << err.msg << "\n";
+}
+
+// Paren balance of one physical line: > 0 means the expression is still open
+// and the next REPL line continues it. The language has no string literals
+// or comments, so every paren counts.
+static int parenDelta(const std::string& s) {
+    int d = 0;
+    for (char c : s) { if (c == '(') d++; else if (c == ')') d--; }
+    return d;
 }
 
 // writeFileAtomic — write to a sibling temp file (unique via mkstemp, never
@@ -238,12 +249,39 @@ static std::string escDim() { return colorEnabled() ? "\033[2m" : ""; }
 static std::string escItalic() { return colorEnabled() ? "\033[3m" : ""; }
 static std::string rep(int n, const char* s) { std::string r; for (int i = 0; i < n; i++) r += s; return r; }
 
-// Output radix for the result line: 10 (auto), 16, 2, or 0 = scientific.
+// Output radix for the result line: 10 (auto), 16, 8, 2, or 0 = scientific.
 static int g_radix = 10;
+static const char* radixName(int r) {
+    return r == 16 ? "hex" : r == 8 ? "oct" : r == 2 ? "bin" : r == 0 ? "sci" : "dec";
+}
+static int radixFromName(const std::string& s) {
+    return s == "hex" ? 16 : s == "oct" ? 8 : s == "bin" ? 2 : s == "sci" ? 0 : 10;
+}
+static bool parseIntArg(const std::string& s, double& out) {
+    // strtod with full-consume check (trailing junk rejected, unlike >>).
+    if (s.empty()) return false;
+    char* end = nullptr;
+    out = std::strtod(s.c_str(), &end);
+    return end && *end == '\0' && std::isfinite(out);
+}
+static bool strictIntArg(const std::string& s, long long& out) {
+    // Whole-token base-10 integer: "12abc" is rejected, unlike a bare
+    // stol/stoll which would silently take the 12.
+    size_t a = s.find_first_not_of(" \t");
+    if (a == std::string::npos) return false;
+    size_t b = s.find_last_not_of(" \t");
+    std::string t = s.substr(a, b - a + 1);
+    char* end = nullptr;
+    errno = 0;
+    long long v = std::strtoll(t.c_str(), &end, 10);
+    if (errno != 0) return false; // out of long long range
+    if (!end || *end != '\0') return false;
+    out = v;
+    return true;
+}
 static bool g_has_memory = false;
 static double g_memory = 0.0;
 
-// Persist all session settings (theme, angle, radix) so a restart continues
 // Persist user-defined variables to ~/.config/plusalator/vars. KEY=VALUE per
 // line. Loaded on startup; saved on exit. Builtins (pi, ans, …) are skipped
 // so they never shadow fresh constants.
@@ -301,6 +339,7 @@ static void loadUserVars(Context& ctx) {
     }
 }
 
+// Persist all session settings (theme, angle, radix) so a restart continues
 // where you left off. Unknown keys are ignored on load; the file stays the
 // same simple KEY=VALUE format.
 static bool saveSettings(const std::string& themeName, const std::string& angle, const std::string& radixName) {
@@ -348,8 +387,6 @@ static std::string loadSetting(const std::string& want) {
     return "";
 }
 
-// Format a result honoring the active radix. Hex/bin only apply to integral
-// values; non-integers always print in decimal so no precision is lost.
 static std::string jsonEscape(const std::string& in) {
     std::string out;
     out.reserve(in.size() + 8);
@@ -375,6 +412,8 @@ static std::string jsonEscape(const std::string& in) {
     return out;
 }
 
+// Format a result honoring the active radix. Hex/oct/bin only apply to
+// integral values; non-integers always print in decimal so no precision is lost.
 static std::string formatValue(double v) {
     std::string base = formatNumber(v);
     bool integral = (v == std::floor(v)) && std::abs(v) < 9.2e18;
@@ -392,6 +431,14 @@ static std::string formatValue(double v) {
         while (u) { bits += (u & 1) ? "1" : "0"; u >>= 1; }
         std::string rev(bits.rbegin(), bits.rend());
         return std::string("0b") + (v < 0 ? "-" : "") + rev;
+    }
+    if (g_radix == 8) {
+        if (v == 0) return "0o0";
+        unsigned long long u = (unsigned long long)(v < 0 ? -v : v);
+        std::string digits;
+        while (u) { digits += char('0' + (u & 7)); u >>= 3; }
+        std::string rev(digits.rbegin(), digits.rend());
+        return std::string("0o") + (v < 0 ? "-" : "") + rev;
     }
     if (g_radix == 0) {
         char buf[64];
@@ -501,12 +548,12 @@ int main(int argc, char** argv) {
                 std::string angle = loadSetting("angle");
                 if (angle == "deg") ctx.angle = Context::Angle::DEG;
                 else if (angle == "grad") ctx.angle = Context::Angle::GRAD;
-                std::string mode = loadSetting("mode");
-                if (mode == "hex") g_radix = 16;
-                else if (mode == "bin") g_radix = 2;
-                else if (mode == "sci") g_radix = 0;
+                g_radix = radixFromName(loadSetting("mode"));
             }
             const std::string expr = argv[++i];
+            // Empty or separator-only input: nothing to evaluate, nothing to
+            // print (no fabricated "0" result), still exit 0 per contract.
+            if (!hasStatements(expr)) return 0;
             try {
                 double result = evalLine(expr, ctx);
                 if (wantJson) {
@@ -561,10 +608,7 @@ int main(int argc, char** argv) {
         std::string angle = loadSetting("angle");
         if (angle == "deg") { ctx.angle = Context::Angle::DEG; angleName = "deg"; }
         else if (angle == "grad") { ctx.angle = Context::Angle::GRAD; angleName = "grad"; }
-        std::string mode = loadSetting("mode");
-        if (mode == "hex") g_radix = 16;
-        else if (mode == "bin") g_radix = 2;
-        else if (mode == "sci") g_radix = 0;
+        g_radix = radixFromName(loadSetting("mode"));
     }
 
     LineEditor edit;
@@ -611,15 +655,26 @@ int main(int argc, char** argv) {
         int w = termWidth();
         std::string status = cur->name + " · " + std::to_string((int)ctx.vars.size()) + " vars " + std::to_string((int)ctx.funcs.size()) + " funcs";
         if (angleName != "rad") status += " · " + angleName;
-        if (g_radix == 16) status += " · hex";
-        else if (g_radix == 2) status += " · bin";
-        else if (g_radix == 0) status += " · sci";
+        if (g_radix != 10) status += std::string(" · ") + radixName(g_radix);
         if (g_has_memory) status += " · M";
         size_t slen = dispWidth(status);
         int ruleCells = w - (int)slen - 2;
         if (ruleCells < 0) ruleCells = 0;
-        if ((int)slen > w - 2) slen = w - 2; // keep status on one line
-        status.resize(slen);
+        if ((int)slen > w - 2) {
+            // Too wide: truncate on a UTF-8 sequence boundary. resize() counts
+            // bytes while dispWidth() counts cells, and the status contains
+            // 2-byte '·' — a plain resize would cut mid-glyph (and even clip
+            // the last character when the status merely fits).
+            int maxCells = w - 2;
+            size_t seen = 0, bytes = 0;
+            while (bytes < status.size() && (int)seen < maxCells) {
+                unsigned char c0 = (unsigned char)status[bytes];
+                size_t seq = c0 < 0x80 ? 1 : (c0 & 0xE0) == 0xC0 ? 2 : (c0 & 0xF0) == 0xE0 ? 3 : (c0 & 0xF8) == 0xF0 ? 4 : 1;
+                if (bytes + seq > status.size()) seq = status.size() - bytes;
+                seen++; bytes += seq;
+            }
+            status.resize(bytes);
+        }
         for (int i = 0; i < ruleCells; i++) {
             double f = (ruleCells > 1) ? (1.0 - std::abs(2.0 * i / (double)(ruleCells - 1) - 1.0)) : 1.0;
             int r = (int)(cur->hr * (1.0 - f) + cur->ar * f);
@@ -695,13 +750,37 @@ int main(int argc, char** argv) {
             continue;
         }
 
+        // Multi-line continuation: an unbalanced '(' keeps the expression
+        // open; further lines join it with single spaces (the tokenizer
+        // treats newlines as whitespace anyway, so joining preserves the AST
+        // and keeps error carets column-accurate). An empty continuation
+        // line cancels the whole entry; Ctrl+D on an empty buffer quits.
+        bool cancelled = false, quitNow = false;
+        while (parenDelta(line) > 0) {
+            std::string cont;
+            if (!edit.edit(cont, escDim() + "... " + escReset())) { quitNow = true; break; }
+            size_t ca = cont.find_first_not_of(" \t");
+            size_t cb = cont.find_last_not_of(" \t");
+            if (ca == std::string::npos) { cancelled = true; break; }
+            line += " ";
+            line += cont.substr(ca, cb - ca + 1);
+        }
+        if (quitNow) break;
+        if (cancelled) {
+            std::cout << escDim() << "(cancelled)" << escReset() << "\n";
+            continue;
+        }
+        // Lines without a single statement (";" or whitespace-only) are silent
+        // no-ops — they must not fabricate a "= 0" result.
+        if (!hasStatements(line)) continue;
+
         std::cout << "\r\033[K" << escDim() << "⟨ ·· ⟩ ➤ " << line << escReset() << "\n";
 
         // tokenize first word for command dispatch
         size_t a0 = line.find_first_not_of(" \t");
         size_t b0 = line.find_last_not_of(" \t");
         std::string trimmed = (a0 == std::string::npos) ? "" : line.substr(a0, b0 - a0 + 1);
-        size_t sp = trimmed.find(' ');
+        size_t sp = trimmed.find_first_of(" \t"); // commands separate on space or tab
         std::string cmd = (sp == std::string::npos) ? trimmed : trimmed.substr(0, sp);
         std::string arg = (sp == std::string::npos) ? "" : trimmed.substr(sp + 1);
         // trim arg
@@ -714,7 +793,7 @@ int main(int argc, char** argv) {
         // are deliberately absent from this set. quit/exit/q too — their extra
         // words are ignored on purpose.
         static const std::set<std::string> noArgCmds = {
-            "ans", "vars", "funcs", "history", "clear", "theme",
+            "ans", "vars", "funcs", "builtins", "history", "clear", "theme",
             "constants", "reset", "config", "version", "about",
             "mr", "mc", "deg", "rad", "grad",
         };
@@ -730,10 +809,11 @@ int main(int argc, char** argv) {
             std::cout << esc( cur->vr, cur->vg, cur->vb) << "├" << rep(LC + 2, "─") << "┬" << rep(RC + 1, "─") << "┤" << escReset() << "\n";
             struct HelpRow { std::string c, d; };
             HelpRow rows[] = {
-                {"<expr>", "evaluate an expression"},
+                {"<expr>", "evaluate; '(' continues next line"},
                 {"help", "show this help box"},
                 {"vars", "list variables and values"},
                 {"funcs", "list user functions with signatures"},
+                {"builtins", "list every built-in function"},
                 {"history", "show command history"},
                 {"export vars|history [path]", "write variables or history to CSV"},
                 {"plot <f(x)>[,<g(x)>] [xmin xmax]", "ASCII plot, comma to overlay curves"},
@@ -750,7 +830,11 @@ int main(int argc, char** argv) {
                 {"nextprime/prevprime", "next/previous prime strictly after/before n"},
                 {"cbrt", "cube root of x"},
                 {"asinh/acosh/atanh", "inverse hyperbolic sine/cosine/tangent"},
-                {"gcd/lcm", "greatest common / least common multiple"},
+                {"sinh/cosh/tanh", "hyperbolic sine/cosine/tangent"},
+                {"atan2/trunc/mean", "2-arg arctan / truncate / mean"},
+                {"gcd/lcm", "n-ary greatest common / least common multiple"},
+                {"gamma", "gamma function (extends x!)"},
+                {"log(x,base)", "any-base logarithm"},
                 {"normpdf/normcdf", "normal distribution density / CDF"},
                 {"binomcdf/poissoncdf", "cumulative binomial / Poisson distributions"},
                 {"det2/det3", "2x2 / 3x3 determinants; modpow modular exponentiation"},
@@ -764,7 +848,7 @@ int main(int argc, char** argv) {
                 {"m- <expr>", "subtract expression from memory"},
                 {"mc", "clear memory"},
                 {"deg / rad / grad", "set angle unit for trig"},
-                {"mode <dec|hex|bin|sci>", "set output radix"},
+                {"mode <dec|hex|bin|oct|sci>", "set output radix"},
                 {"constants", "list built-in constants"},
                 {"reset", "clear user vars & functions"},
                 {"del <name>", "delete a variable or function"},
@@ -808,6 +892,25 @@ int main(int argc, char** argv) {
                 }
                 std::cout << ")\n";
             }
+        } else if (cmd == "builtins") {
+            // Every built-in function, wrapped to the terminal width.
+            auto table = builtinFunctionTable();
+            std::vector<std::string> names;
+            names.reserve(table.size());
+            for (auto& kv : table)
+                names.push_back(kv.first + (kv.second < 0 ? "/1+" : "/" + std::to_string(kv.second)));
+            std::cout << escDim() << names.size() << " built-in functions" << escReset()
+                      << escDim() << "  (name/argc, name/1+ = variadic)" << escReset() << "\n";
+            int w = termWidth();
+            if (w < 24) w = 24;
+            int used = 0;
+            for (auto& n : names) {
+                int nw = (int)dispWidth(n) + 2;
+                if (used > 0 && used + nw > w) { std::cout << "\n"; used = 0; }
+                std::cout << esc( cur->pr, cur->pg, cur->pb) << n << escReset() << " ";
+                used += nw;
+            }
+            std::cout << "\n";
         } else if (cmd == "history") {
             const auto& h = edit.history();
             if (h.empty()) {
@@ -876,8 +979,10 @@ int main(int argc, char** argv) {
             long n = 100000;
             size_t exprCount = tokens.size();
             if (!tokens.empty()) {
-                try { n = std::stol(tokens.back()); exprCount = tokens.size() - 1; }
-                catch (...) {}
+                // Strict: the trailing token must be a whole integer ("12abc"
+                // is not), otherwise it stays part of the expression.
+                long long v;
+                if (strictIntArg(tokens.back(), v)) { n = (long)v; exprCount = tokens.size() - 1; }
             }
             std::string expr;
             for (size_t i = 0; i < exprCount; i++) { if (i) expr += ' '; expr += tokens[i]; }
@@ -920,12 +1025,14 @@ int main(int argc, char** argv) {
             double xmin = -10.0, xmax = 10.0;
             size_t exprCount = tokens.size();
             if (tokens.size() >= 3) {
-                try {
-                    double a = std::stod(tokens[tokens.size() - 2]);
-                    double b = std::stod(tokens[tokens.size() - 1]);
+                double a = 0, b = 0;
+                // parseIntArg rejects trailing junk ("12abc" is not a range
+                // bound), unlike a bare stod which would silently take the 12.
+                if (parseIntArg(tokens[tokens.size() - 2], a)
+                    && parseIntArg(tokens[tokens.size() - 1], b)) {
                     xmin = a; xmax = b;
                     exprCount -= 2;
-                } catch (...) {}
+                }
             }
             std::string expr;
             for (size_t i = 0; i < exprCount; i++) { if (i) expr += ' '; expr += tokens[i]; }
@@ -1040,24 +1147,17 @@ int main(int argc, char** argv) {
             }
             double xmin = -5.0, xmax = 5.0, step = 0.0;
             size_t exprCount = tokens.size();
-            auto number = [](const std::string& s, double& out) {
-                try {
-                    size_t used = 0;
-                    out = std::stod(s, &used);
-                    return used == s.size();
-                } catch (...) { return false; }
-            };
             if (tokens.size() >= 4) {
                 double a = 0, b = 0, c = 0;
-                if (number(tokens[tokens.size() - 3], a)
-                    && number(tokens[tokens.size() - 2], b)
-                    && number(tokens[tokens.size() - 1], c) && c > 0) {
+                if (parseIntArg(tokens[tokens.size() - 3], a)
+                    && parseIntArg(tokens[tokens.size() - 2], b)
+                    && parseIntArg(tokens[tokens.size() - 1], c) && c > 0) {
                     xmin = a; xmax = b; step = c; exprCount -= 3;
                 }
             }
             if (exprCount == tokens.size() && tokens.size() >= 3) {
                 double a = 0, b = 0;
-                if (number(tokens[tokens.size() - 2], a) && number(tokens[tokens.size() - 1], b)) {
+                if (parseIntArg(tokens[tokens.size() - 2], a) && parseIntArg(tokens[tokens.size() - 1], b)) {
                     xmin = a; xmax = b; exprCount -= 2;
                 }
             }
@@ -1133,18 +1233,19 @@ int main(int argc, char** argv) {
             if (cmd == "deg") { ctx.angle = Context::Angle::DEG; angleName = "deg"; }
             else if (cmd == "grad") { ctx.angle = Context::Angle::GRAD; angleName = "grad"; }
             else { ctx.angle = Context::Angle::RAD; angleName = "rad"; }
-            saveSettings(cur->name, angleName, g_radix == 16 ? "hex" : g_radix == 2 ? "bin" : g_radix == 0 ? "sci" : "dec");
+            saveSettings(cur->name, angleName, radixName(g_radix));
             std::cout << escDim() << "angle unit: " << angleName << " (trig + inverse trig follow it)" << escReset() << "\n";
         } else if (cmd == "mode") {
             if (arg == "hex") g_radix = 16;
+            else if (arg == "oct") g_radix = 8;
             else if (arg == "bin") g_radix = 2;
             else if (arg == "sci") g_radix = 0;
             else if (arg == "dec" || arg.empty()) g_radix = 10;
             else {
-                std::cout << esc( cur->er, cur->eg, cur->eb) << "unknown mode: " << arg << " (dec|hex|bin|sci)" << escReset() << "\n";
+                std::cout << esc( cur->er, cur->eg, cur->eb) << "unknown mode: " << arg << " (dec|hex|oct|bin|sci)" << escReset() << "\n";
                 continue; // stay in the REPL loop
             }
-            const char* name = g_radix == 16 ? "hex" : g_radix == 2 ? "bin" : g_radix == 0 ? "sci" : "dec";
+            const char* name = radixName(g_radix);
             saveSettings(cur->name, angleName, name);
             std::cout << escDim() << "output mode: " << name << (g_radix == 10 ? " (automatic)" : "") << escReset() << "\n";
         } else if (cmd == "constants") {
@@ -1169,8 +1270,19 @@ int main(int argc, char** argv) {
             for (auto& ch : a) if (ch == ',') ch = ' ';
             std::istringstream ss(a);
             std::vector<double> v;
-            double x;
-            while (ss >> x) v.push_back(x);
+            std::string tok;
+            bool badTok = false;
+            while (ss >> tok) {
+                double x;
+                // Strict per token: istream >> would silently drop the junk in
+                // "3x" (or take "12" of "12abc") and compute on partial data.
+                if (!parseIntArg(tok, x)) { badTok = true; break; }
+                v.push_back(x);
+            }
+            if (badTok) {
+                std::cout << esc( cur->er, cur->eg, cur->eb) << "stats: not a number: " << tok << escReset() << "\n";
+                continue;
+            }
             if (v.empty()) {
                 std::cout << escDim() << "usage: stats <n1> <n2> ...   (or comma-separated)" << escReset() << "\n";
                 continue;
@@ -1198,8 +1310,12 @@ int main(int argc, char** argv) {
             row("stddev", std::sqrt(var));
         } else if (cmd == "primes" || cmd == "factorize" || cmd == "factors") {
             long long n = 0;
-            try { n = arg.empty() ? 100 : std::stoll(arg); }
-            catch (...) { std::cout << esc( cur->er, cur->eg, cur->eb) << "invalid integer: " << arg << escReset() << "\n"; continue; }
+            if (arg.empty()) {
+                n = 100;
+            } else if (!strictIntArg(arg, n)) { // strict: "12abc" is not an integer
+                std::cout << esc( cur->er, cur->eg, cur->eb) << "invalid integer: " << arg << escReset() << "\n";
+                continue;
+            }
             if (n < 2) {
                 std::cout << esc( cur->er, cur->eg, cur->eb) << "needs an integer >= 2" << escReset() << "\n";
             } else if (cmd == "primes") {
@@ -1316,7 +1432,7 @@ int main(int argc, char** argv) {
                         const Theme* nt = nullptr;
                         try { int n = std::stoi(pick); if (n >= 1 && n <= (int)ALL_THEMES.size()) nt = &ALL_THEMES[n - 1]; } catch (...) {}
                         if (!nt) nt = findTheme(pick);
-                        if (nt) { cur = nt; saveSettings(nt->name, angleName, g_radix == 16 ? "hex" : g_radix == 2 ? "bin" : g_radix == 0 ? "sci" : "dec"); break; }
+                        if (nt) { cur = nt; saveSettings(nt->name, angleName, radixName(g_radix)); break; }
                         std::cout << "\n" << esc(cur->er, cur->eg, cur->eb) << "unknown theme: " << pick << escReset() << "\n";
                     }
                 } else if (choice == "config" || choice == "2") {
@@ -1330,7 +1446,7 @@ int main(int argc, char** argv) {
                     // Allow direct theme selection by number in settings menu
                     const Theme* nt = nullptr;
                     try { int n = std::stoi(choice); if (n >= 1 && n <= (int)ALL_THEMES.size()) nt = &ALL_THEMES[n - 1]; } catch (...) {}
-                    if (nt) { cur = nt; saveSettings(nt->name, angleName, g_radix == 16 ? "hex" : g_radix == 2 ? "bin" : g_radix == 0 ? "sci" : "dec"); }
+                    if (nt) { cur = nt; saveSettings(nt->name, angleName, radixName(g_radix)); }
                     else {
                         std::cout << "\n" << esc(cur->er, cur->eg, cur->eb) << "unknown setting: " << choice << escReset() << "\n";
                     }
@@ -1348,7 +1464,8 @@ int main(int argc, char** argv) {
                 size_t col = err.col;
                 if (col < 1) col = 1;
                 if (col > line.size() + 1) col = line.size() + 1;
-                std::cout << std::string(col - 1, ' ') << "^\n";
+                // Bytes -> rendered cells so the caret lands under wide chars.
+                std::cout << std::string(LineEditor::cellsBefore(line, col - 1), ' ') << "^\n";
                 std::cout << esc( cur->er, cur->eg, cur->eb) << err.msg << escReset() << "\n";
             } catch (const std::exception& err) {
                 std::cout << esc( cur->er, cur->eg, cur->eb) << err.what() << escReset() << "\n";
