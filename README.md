@@ -38,12 +38,17 @@ More terminal captures:
 
 ```
 make            # build plusalator
-make check      # build + run tests/test.sh + syntax check (gate)
+make check      # build + run tests/test.sh + syntax check + TUI model/render tests (gate)
+make tui        # build the FTXUI TUI edition -> build-tui/plusalator-tui
 make banner     # regenerate src/banner.h from figlet
 make clean
 make install    # PREFIX-aware: $PREFIX on Termux, /usr/local on Linux by default
 ./install.sh    # or: fzf menu, backups, manifest, --uninstall
 ```
+
+The first `make tui` configures CMake and FetchContents FTXUI **v7.0.3** from GitHub —
+network is needed once; afterwards it is cached in `build-tui/_deps`. `make clean`
+removes `build-tui/`.
 
 The installer defaults to `$PREFIX` on Termux and `~/.local` elsewhere; use
 `--prefix DIR` to override, `--no-menu` for scripts, and `--uninstall` to
@@ -54,6 +59,7 @@ remove the recorded binary.
 - `figlet` (only for `make banner`)
   - Termux: `pkg install figlet`
   - Linux: your distro's figlet package
+- `cmake` + `git` (only for `make tui` — FetchContent fetches FTXUI v7.0.3)
 
 **Paths:**
 - Install prefix: honors `$PREFIX` (Termux sets it automatically), otherwise `/usr/local` on Linux
@@ -112,6 +118,49 @@ factorize 360        # or `factors` — prints 360 = 2 × 2 × 2 × 3 × 3 × 5
 - **Bracketed paste:** inserted literally, never auto-executes
 - **Transient prompt:** full ornament `⟨ plusa ⟩ ➤` on the active line only; after Enter the line redraws
   dim `⟨ ·· ⟩ ➤ <input>`; Ctrl+C clear shows a dim transient prompt with a short dim rule above
+
+## TUI edition
+
+A fullscreen [FTXUI](https://github.com/ArthurSonzogni/FTXUI) calculator — `plusalator-tui` —
+sharing the exact same engine (`src/calc.cpp`) as the REPL: one source of truth for semantics.
+The stdlib REPL stays untouched and stdlib-only; the TUI is a separate binary built separately.
+
+```bash
+make tui                        # first run fetches FTXUI v7.0.3 (network once, cached after)
+./build-tui/plusalator-tui
+```
+
+**Features**
+
+- Expression line at the top with live editing; Enter evaluates, and results plus caret-style
+  error diagnostics render in a scrollable transcript below
+- The full engine: variables (`x = 2+3`), user functions (`f(x) = x^2`), `ans`, constants,
+  postfix `%`, right-associative `^`, implicit multiplication — all REPL semantics
+- Live variables pane (engine variables, builtins included)
+- In-memory session history with Up/Down recall
+- Fixed greenit palette (the REPL's default theme); theme switching stays REPL-only
+
+**Keys**
+
+| Key | Action |
+|---|---|
+| Enter | Evaluate the line |
+| Up / Down | Recall session history |
+| Ctrl+U / Ctrl+D | Scroll the transcript up / down |
+| Ctrl+Q | Quit |
+| Esc then q | Quit |
+| Ctrl+C | Quit (FTXUI built-in handler) |
+
+**Commands in the TUI:** `<expr>`, `vars`, `funcs`, `builtins`, `del <name>`, `reset`, `clear`,
+`deg`, `rad`, `grad`, `help`, `quit`/`exit`/`q`.
+
+**REPL-only (out of scope here):** `plot`, `table`, `stats`, `units`, `bench`, memory
+(`ms`/`mr`/`m+`/`m-`/`mc`), `mode` (radix), `theme`/`settings`, `export`, `constants`, `primes`,
+`factorize`, multi-line `(` continuation, ghost autosuggest, persistent file-backed history.
+
+**Testing:** `plusalator-tui --render-smoke ["expr"]` renders the UI tree headlessly into a
+fixed 100×30 screen (no pty needed) and prints it — the deterministic render gate wired into
+`make check` alongside the FTXUI-free model tests.
 
 ## Prompt & Visuals
 
@@ -269,7 +318,11 @@ All modes exit with code 0, even on calculation errors.
 - `src/lineedit.h` / `src/lineedit.cpp` — raw-mode line editor
 - `src/banner.h` — embedded figlet output (dev-generated via `make banner`)
 - `src/main.cpp` — REPL loop, commands, prompt, themes
-- `Makefile`, `tests/test.sh`, `README.md`, `LICENSE`
+- `src/tui/model.h` / `src/tui/model.cpp` — TUI state, FTXUI-free (buffer, history, transcript, engine bridge)
+- `src/tui/ui.h` / `src/tui/ui.cpp` — TUI components + layout (FTXUI v7)
+- `src/tui/main.cpp` — TUI entry point (App loop + `--render-smoke`)
+- `tui/CMakeLists.txt` — TUI build (FetchContents FTXUI v7.0.3)
+- `Makefile`, `tests/test.sh`, `tests/test_tui_model.cpp`, `tests/test_render_smoke.sh`, `README.md`, `LICENSE`
 
 ## TTY limits (honest)
 

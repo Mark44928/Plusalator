@@ -6,13 +6,43 @@ embedded figlet banner in src/banner.h.
 
 # Commands
 - Build/run/gate: `make` (build plusalator), `make run` (run with TMPDIR), `make check`
-  (`tests/test.sh` 311 engine/fuzz+REPL assertions + `clang++ -fsyntax-only src/calc.cpp src/main.cpp`),
+  (`tests/test.sh` 311 engine/fuzz+REPL assertions + `clang++ -fsyntax-only src/calc.cpp src/main.cpp`
+  + TUI model tests + headless render smoke), `make tui` (build build-tui/plusalator-tui),
   `make clean`, `make install` (honors $PREFIX; Termux $PREFIX auto-set), `make banner`
   (regenerate src/banner.h via figlet).
 - Single expression headlessly: `./plusalator --eval "<expr>"` (bare output, exit 0 even on
   error; no prompt/banner/color unless FORCE_COLOR=1).
 - Commit-per-milestone: every behavior change lands with its test and `make check` green
   before committing.
+
+# TUI edition (FTXUI)
+- Separate binary `build-tui/plusalator-tui` via `make tui`. The stdlib REPL stays untouched:
+  same engine (src/calc.cpp linked into both), zero changes to src/calc.*, src/lineedit.*,
+  src/main.cpp, or the default `make` build/flags.
+- tui/CMakeLists.txt FetchContents FTXUI **v7.0.3** (pinned; network needed on the first
+  configure only, cached in build-tui/_deps afterwards). v7 renamed ScreenInteractive -> `App`
+  (Pixel -> Cell, Image -> Surface); v6-era tutorial code will NOT compile against this pin.
+  FTXUI needs cmake >= 3.12 (fine under 4.x). Keep builds at -j2 on Termux.
+- Sources: src/tui/model.{h,cpp} (FTXUI-free pure state — input buffer, in-memory history,
+  transcript, scroll, quit/escape-chord flags, engine Context bridge; evaluates through
+  `evalLine`, the exact entry point the REPL uses), src/tui/ui.{h,cpp} (persistent Input
+  component + per-frame element tree), src/tui/main.cpp (App::Fullscreen loop + --render-smoke).
+- Headless render gate: `plusalator-tui --render-smoke [expr]` renders the UI tree into
+  `Screen::Create(Dimension::Fixed(100), Dimension::Fixed(30))` and prints `ToString()` —
+  deterministic, no pty. Never rely on `Dimension::Full()` headless (0x0 without a real
+  terminal). tests/test_render_smoke.sh asserts on the rendered text; both new TUI tests run
+  inside `make check`. `make clean` removes build-tui.
+- Model tests: tests/test_tui_model.cpp — compiled by `make check` with
+  `clang++ -std=c++17 -Isrc` (model.cpp + calc.cpp + lineedit.cpp, no FTXUI).
+- TUI scope: expression eval + variables/functions/ans + `help` `vars` `funcs` `builtins`
+  `del` `reset` `clear` `deg` `rad` `grad` `quit`/`exit`/`q`. REPL-only commands (plot, table,
+  stats, units, bench, memory ms/mr/m+/m-/mc, mode, theme/settings, export, constants, primes,
+  factorize) are documented out of scope in the TUI help + README.
+- Quit keys: Ctrl+Q, or Esc then q; Ctrl+C exits via FTXUI's built-in signal handler.
+  FTXUI Input binds the model's buffer by reference — one string for typing/recall/programmatic
+  edits; root CatchEvent handles Return/arrows BEFORE the Input sees them.
+- The core REPL remains stdlib-only: no dependency may leak into src/main.cpp, src/calc.*,
+  or the default `make` build.
 
 # Engine laws
 - `%` = postfix percent (50% = 0.5); modulo = mod(x,y) — NEVER C-style remainder.

@@ -17,7 +17,12 @@ SRC := src/calc.cpp src/main.cpp src/lineedit.cpp
 OBJ := $(SRC:.cpp=.o)
 BIN := plusalator
 
-.PHONY: all run check clean install banner
+# TUI edition (FTXUI): separate binary built by tui/CMakeLists.txt into
+# build-tui/. The stdlib REPL above is untouched — same sources, same flags.
+TUI_DIR := build-tui
+TUI_BIN := $(TUI_DIR)/plusalator-tui
+
+.PHONY: all run check clean install banner tui
 
 all: $(BIN)
 
@@ -30,12 +35,20 @@ src/%.o: src/%.cpp src/calc.h src/lineedit.h
 run: all
 	TMPDIR="$(TMPDIR)" ./$(BIN)
 
-check: all
+tui:
+	@test -f $(TUI_DIR)/CMakeCache.txt || cmake -S tui -B $(TUI_DIR) -DCMAKE_BUILD_TYPE=Release
+	cmake --build $(TUI_DIR) -j2
+
+check: all tui
 	TMPDIR="$(TMPDIR)" bash tests/test.sh
 	$(CXX) $(CXXFLAGS) -fsyntax-only src/calc.cpp src/main.cpp
+	$(CXX) $(CXXFLAGS) -Isrc tests/test_tui_model.cpp src/tui/model.cpp src/calc.cpp src/lineedit.cpp -o "$(TMPDIR)/test_tui_model"
+	"$(TMPDIR)/test_tui_model"
+	bash tests/test_render_smoke.sh
 
 clean:
 	rm -f $(OBJ) $(BIN)
+	rm -rf $(TUI_DIR)
 
 install: all
 	install -d "$(PREFIX)/bin"
