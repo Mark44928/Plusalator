@@ -336,7 +336,7 @@ via `TIOCGWINSZ` (falls back to 80 columns).
 
 ## 🛠️ More from Mark44928
 
-Tiny, dependency-free tools from the same family:
+Tiny tools from the same family:
 
 - [Pythonator](https://github.com/Mark44928/Pythonator) — the Python rewrite of Plusalator: same calculator semantics, pure standard-library
 - [Solvamath](https://github.com/Mark44928/Solvamath) — terminal math puzzle game — seven puzzle types, daily seed, achievements
@@ -368,4 +368,4 @@ MIT. See `LICENSE`.
 
 ---
 
-**More projects:** [Mark44928's hub](https://mark44928.github.io/Mark44928/) — a family of dependency-free tools for Termux, Linux, and the terminal.
+**More projects:** [Mark44928's hub](https://mark44928.github.io/Mark44928/) — a family of mostly small tools for Termux, Linux, and the terminal; a few TUIs lean on Textual or FTXUI.
