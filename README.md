@@ -1,5 +1,7 @@
 # Plusalator v1.6.0 - Power Tools Edition
 
+> **Discontinued.** This project is archived and no longer maintained. Use [Pythonator](https://github.com/Mark44928/Pythonator) instead — the pure-stdlib Python rewrite.
+
 [![CI](https://github.com/Mark44928/Plusalator/actions/workflows/ci.yml/badge.svg)](https://github.com/Mark44928/Plusalator/actions/workflows/ci.yml)
 [![Pages](https://github.com/Mark44928/Plusalator/actions/workflows/pages.yml/badge.svg)](https://github.com/Mark44928/Plusalator/actions/workflows/pages.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)

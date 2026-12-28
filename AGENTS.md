@@ -1,4 +1,6 @@
 # Plusalator — Agent Instructions
+
+> **Discontinued / archived.** No new work. Use Pythonator instead.
 Fancy interactive C++17 calculator REPL, standard library only, single binary.
 Engine semantics modeled on Qalculate (qcalc/qalc). Parses/evaluates in src/calc.h/calc.cpp,
 raw-mode line editor in src/lineedit.{h,cpp}, REPL/theme/prompt in src/main.cpp,
