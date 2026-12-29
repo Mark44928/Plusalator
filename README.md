@@ -1,17 +1,15 @@
 # Plusalator v1.6.0 - Power Tools Edition
 
-> **Discontinued.** This project is archived and no longer maintained. Use [Pythonator](https://github.com/Mark44928/Pythonator) instead — the pure-stdlib Python rewrite.
+> **Discontinued.** This project is archived and no longer maintained. Use [Pythonator](https://github.com/Mark44928/Pythonator) instead: the pure-stdlib Python rewrite.
 
 [![CI](https://github.com/Mark44928/Plusalator/actions/workflows/ci.yml/badge.svg)](https://github.com/Mark44928/Plusalator/actions/workflows/ci.yml)
 [![Pages](https://github.com/Mark44928/Plusalator/actions/workflows/pages.yml/badge.svg)](https://github.com/Mark44928/Plusalator/actions/workflows/pages.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Fancy interactive C++17 calculator REPL. Standard library only, single binary.
-Engine semantics faithfully modeled on Qalculate (qalc).
+An interactive C++17 calculator REPL. Standard library only, single binary.
+The engine follows Qalculate (qalc) semantics.
 
-[![CI](https://github.com/Mark44928/Plusalator/actions/workflows/ci.yml/badge.svg)](https://github.com/Mark44928/Plusalator/actions/workflows/ci.yml)
-
-![Plusalator — Qalculate-flavored C++17 REPL](docs/screenshot.png)
+![Plusalator - Qalculate-flavored C++17 REPL](docs/screenshot.png)
 
 <img src="docs/screenshot-cli.png" width="640" alt="Plusalator CLI screenshot">
 
@@ -48,11 +46,11 @@ make install    # PREFIX-aware: $PREFIX on Termux, /usr/local on Linux by defaul
 ./install.sh    # or: fzf menu, backups, manifest, --uninstall
 ```
 
-The first `make tui` configures CMake and FetchContents FTXUI **v7.0.3** from GitHub —
-network is needed once; afterwards it is cached in `build-tui/_deps`. `make clean`
+The first `make tui` configures CMake and fetches FTXUI **v7.0.3** from GitHub, so the
+network is needed once. It is cached in `build-tui/_deps` after that. `make clean`
 removes `build-tui/`.
 
-The installer defaults to `$PREFIX` on Termux and `~/.local` elsewhere; use
+The installer defaults to `$PREFIX` on Termux and `~/.local` elsewhere. Use
 `--prefix DIR` to override, `--no-menu` for scripts, and `--uninstall` to
 remove the recorded binary.
 
@@ -61,7 +59,7 @@ remove the recorded binary.
 - `figlet` (only for `make banner`)
   - Termux: `pkg install figlet`
   - Linux: your distro's figlet package
-- `cmake` + `git` (only for `make tui` — FetchContent fetches FTXUI v7.0.3)
+- `cmake` + `git` (only for `make tui`; FetchContent pulls FTXUI v7.0.3)
 
 **Paths:**
 - Install prefix: honors `$PREFIX` (Termux sets it automatically), otherwise `/usr/local` on Linux
@@ -72,7 +70,7 @@ remove the recorded binary.
 ## Engine (Qalculate semantics)
 
 - `%` is postfix **percent** (`50% = 0.5`, `200+10% = 220`). Modulo is `mod(x,y)`.
-- `!` postfix factorial (`5! = 120`). `^` right-associative, binds tighter than unary
+- `!` postfix factorial (`5! = 120`). `^` is right-associative and binds tighter than unary
   (`-2^2 = -4`, `2^3^2 = 512`).
 - Implicit multiplication: `2x`, `2(3+4)`, `(2+3)(4+5)`, `2sin(pi/2)`, `3pi`, `x(3)`, `-2x`.
   Never between two numbers (`"2 3"` is a syntax error with a caret).
@@ -81,18 +79,16 @@ remove the recorded binary.
   `asinh`, `acosh`, `atanh`, `sinh`, `cosh`, `tanh`, `log(x)` or `log(x, base)`, `log2`, `ln`, `exp`, `abs`, `floor`, `ceil`, `round`, `trunc`, `sign`, `gamma(x)`,
   `isprime(x)` (1 if prime), `nextprime(n)`, `prevprime(n)` (the primes strictly after/before n),
   `min`, `max`, `mean` (all variadic), `clamp(x, lo, hi)`, `gcd`/`lcm` (any number of arguments), `pow(b,e)`, `mod(x,y)`, `hypot(a,b)`,
-  `ncr(n,r)` (combinations) and `npr(n,r)` (permutations) — accumulated in exact 128-bit integer
-  arithmetic while the result fits, so large values stay precise,
+  `ncr(n,r)` (combinations) and `npr(n,r)` (permutations), accumulated in exact 128-bit integer
+  arithmetic while the result fits so large values stay precise,
   `fact(n)` (factorial as a function form of `!`); `gamma(x)` extends it to the full gamma function.
   Type `builtins` in the REPL for the complete list with arities.
 - Constants, grouped and listed by `constants`: geometry (`pi`, `tau`, `phi`), mechanics (`grav`, `G`), thermodynamics (`kB`, `R`, `NA`, `c`, `h`, `hbar`, `sigma`), electromagnetism (`eps0`, `mu0`), atom/masses (`u`, `m_e`, `m_p`, `e`), and `ans` = last result.
-- Assignment `x=5`; user functions `f(x)=x^2+1` (body cloned once at definition, depth cap 64,
-  graceful "recursion too deep", never a stack crash). A defined function always wins over a
+- Assignment `x=5`; user functions `f(x)=x^2+1`. The body is cloned once at definition, the depth cap is 64, and deep recursion gives a "recursion too deep" message instead of a stack crash. A defined function always wins over a
   same-named variable: `f(x)=x^2; f=5` still calls `f(3)` as a function.
-- Errors print a caret under the offending token — unknown names also get a "did you mean …?"
-  suggestion — exit code 0, never crash/hang (fuzz-gated).
+- Errors print a caret under the offending token (unknown names also get a "did you mean ...?" suggestion) and exit with code 0. The engine never crashes or hangs; the fuzz loop guards that.
 
-On startup, a dim tip reminds you to type `help` for commands. Type any expression to
+On startup a dim tip reminds you to type `help` for commands. Type any expression to
 calculate immediately. The REPL supports raw-mode line editing on TTYs with full
 keyboard navigation, history, and ghost autosuggest.
 
@@ -100,7 +96,7 @@ keyboard navigation, history, and ghost autosuggest.
 
 ```bash
 primes [n]           # print every prime <= n (default 100, capped at 1000)
-factorize 360        # or `factors` — prints 360 = 2 × 2 × 2 × 3 × 3 × 5
+factorize 360        # or `factors`; prints 360 = 2 × 2 × 2 × 3 × 3 × 5
 ```
 
 ## REPL
@@ -113,18 +109,18 @@ factorize 360        # or `factors` — prints 360 = 2 × 2 × 2 × 3 × 3 × 5
   - Autocomplete: Ctrl+F (accept ghost suggestion)
 - **Prefix history:** Up/Down cycle history entries starting with the current buffer prefix (empty buffer = full history)
 - **Persistent history:** every session is appended to `$HOME/.plusalator_history` (capped at 200 entries), so Up-arrow and `history` survive restarts
-- **Multi-line continuation:** a line with an unbalanced `(` stays open — keep typing at the dim
+- **Multi-line continuation:** a line with an unbalanced `(` stays open. Keep typing at the dim
   `... ` prompt until the parens balance, then it evaluates as one expression. An empty continuation
   line cancels the entry.
 - **Ghost autosuggest** (fish-style): dim history suffix after the cursor; accept with Right (at end) or Ctrl+F
 - **Bracketed paste:** inserted literally, never auto-executes
-- **Transient prompt:** full ornament `⟨ plusa ⟩ ➤` on the active line only; after Enter the line redraws
-  dim `⟨ ·· ⟩ ➤ <input>`; Ctrl+C clear shows a dim transient prompt with a short dim rule above
+- **Transient prompt:** full ornament `⟨ plusa ⟩ ➤` on the active line only. After Enter the line redraws
+  dim `⟨ ·· ⟩ ➤ <input>`. Ctrl+C clear shows a dim transient prompt with a short dim rule above
 
 ## TUI edition
 
-A fullscreen [FTXUI](https://github.com/ArthurSonzogni/FTXUI) calculator — `plusalator-tui` —
-sharing the exact same engine (`src/calc.cpp`) as the REPL: one source of truth for semantics.
+A fullscreen [FTXUI](https://github.com/ArthurSonzogni/FTXUI) calculator called `plusalator-tui`,
+sharing the exact same engine (`src/calc.cpp`) as the REPL, so semantics come from one source.
 The stdlib REPL stays untouched and stdlib-only; the TUI is a separate binary built separately.
 
 ```bash
@@ -137,7 +133,7 @@ make tui                        # first run fetches FTXUI v7.0.3 (network once, 
 - Expression line at the top with live editing; Enter evaluates, and results plus caret-style
   error diagnostics render in a scrollable transcript below
 - The full engine: variables (`x = 2+3`), user functions (`f(x) = x^2`), `ans`, constants,
-  postfix `%`, right-associative `^`, implicit multiplication — all REPL semantics
+  postfix `%`, right-associative `^`, implicit multiplication, all REPL semantics
 - Live variables pane (engine variables, builtins included)
 - In-memory session history with Up/Down recall
 - Fixed greenit palette (the REPL's default theme); theme switching stays REPL-only
@@ -161,43 +157,43 @@ make tui                        # first run fetches FTXUI v7.0.3 (network once, 
 `factorize`, multi-line `(` continuation, ghost autosuggest, persistent file-backed history.
 
 **Testing:** `plusalator-tui --render-smoke ["expr"]` renders the UI tree headlessly into a
-fixed 100×30 screen (no pty needed) and prints it — the deterministic render gate wired into
+fixed 100×30 screen (no pty needed) and prints it. That deterministic render gate runs in
 `make check` alongside the FTXUI-free model tests.
 
 ## Prompt & Visuals
 
-**NEW:** Completely revamped visual experience with 13 additional modern themes inspired by popular color schemes (Nord, Catppuccin, Tokyo Night, Dracula, Gruvbox, Solarized, Cyberpunk, Matrix, Sunset, Aurora, Neon, Retro, Yellen) — 20 in total including Greenit, Bluney and the classics. The banner now features a sophisticated multi-gradient color transition, and the status line shows both variable and function counts for better context.
+The 1.6 line came with 13 new themes on top of the classics (Nord, Catppuccin, Tokyo Night, Dracula, Gruvbox, Solarized, Cyberpunk, Matrix, Sunset, Aurora, Neon, Retro, Yellen), 20 in total. The banner is colored with a multi-gradient transition, and the status line reports variable and function counts.
 
 - **Line 1:** full-width `─` gradient rule (hint→accent→hint) with right-side dim status
   showing `theme · N vars · M funcs`, printed each cycle
-- **Active prompt:** `⟨ plusa ⟩ ➤` — U+27E8/27E9 brackets in accent color, `plusa` in hint
+- **Active prompt:** `⟨ plusa ⟩ ➤`. U+27E8/27E9 brackets in accent color, `plusa` in hint
   italic, U+27A9 arrow in accent+bold; flashes rose once on error
 - **Result:** `= <value>`, bold number, 12 significant figures, trailing zeros trimmed, integers bare
 - **Error:** caret line under the offending token; next prompt glyph flashes rose once
 - **Banner:** embedded figlet output, rows colored with a top→bottom gradient at runtime
 - **Themes:** 20 built-in truecolor themes (6 hex colors each: prompt/result/error/hint/rule/accent):
-  - **greenit** (default) — vibrant green on dark background
-  - **mono** — clean monochrome grayscale
-  - **ocean** — bright blue/cyan palette
-  - **ember** — warm orange/red tones
-  - **sakura** — soft pink/purple aesthetic
-  - **midnight** — deep blue/purple night theme
-  - **nord** — Arctic Ice Studio frost palette, low saturation, high readability
-  - **catppuccin** — pastel colors, cozy aesthetic
-  - **tokyonight** — dark theme with vibrant blue/purple accents
-  - **dracula** — popular dark theme with purple accent
-  - **gruvbox** — retro groove with warm earth tones
-  - **solarized** — scientific, colorblind-friendly palette
-  - **cyberpunk** — neon aesthetic with cyan/blue glow
-  - **matrix** — classic green-on-black hacker look
-  - **sunset** — warm orange/pink gradient
-  - **aurora** — purple/blue/pink palette
-  - **neon** — bright glowing colors
-  - **retro** — CRT monitor aesthetic (amber on dark)
-  - **bluney** — calm blue family theme
-  - **yellen** — warm yellow/gold highlight theme
-- **Theme commands:** `theme` lists themes with color swatches; `settings` provides interactive
-  menu to switch theme and saves to `$HOME/.config/plusalator/config` for persistence
+  - **greenit** (default): vibrant green on dark background
+  - **mono**: clean monochrome grayscale
+  - **ocean**: bright blue/cyan palette
+  - **ember**: warm orange/red tones
+  - **sakura**: soft pink/purple
+  - **midnight**: deep blue/purple night theme
+  - **nord**: Arctic Ice Studio frost palette, low saturation, high readability
+  - **catppuccin**: pastel colors, cozy feel
+  - **tokyonight**: dark theme with vibrant blue/purple accents
+  - **dracula**: dark theme with purple accent
+  - **gruvbox**: retro groove with warm earth tones
+  - **solarized**: scientific, colorblind-friendly palette
+  - **cyberpunk**: neon look with cyan/blue glow
+  - **matrix**: green-on-black hacker look
+  - **sunset**: warm orange/pink gradient
+  - **aurora**: purple/blue/pink palette
+  - **neon**: bright glowing colors
+  - **retro**: CRT monitor look (amber on dark)
+  - **bluney**: calm blue family theme
+  - **yellen**: warm yellow/gold highlight theme
+- **Theme commands:** `theme` lists themes with color swatches; `settings` opens a menu
+  to switch the theme and saves it to `$HOME/.config/plusalator/config` so it persists
 - **Color control:** `NO_COLOR` environment variable or `TERM=dumb` strips all ANSI formatting
 
 ## Commands
@@ -210,22 +206,22 @@ fixed 100×30 screen (no pty needed) and prints it — the deterministic render 
 | `funcs` | List user-defined functions with signatures |
 | `builtins` | List every built-in function with its arity (`1+` = variadic) |
 | `history` | Show command history |
-| `export vars\|history [path]` | **new** — write variables or history to CSV |
-| `plot <f(x)>[,<g(x)>] [xmin xmax]` | **new** — ASCII plot; comma overlays up to 3 curves |
-| `table <f(x)> [xmin xmax [step]]` | **new** — evaluate f(x) over a range, tabulated |
-| `bench <expr> [n]` | **new** — time n evaluations, µs/eval + total |
+| `export vars\|history [path]` | Write variables or history to CSV |
+| `plot <f(x)>[,<g(x)>] [xmin xmax]` | ASCII plot; comma overlays up to 3 curves |
+| `table <f(x)> [xmin xmax [step]]` | Evaluate f(x) over a range, tabulated |
+| `bench <expr> [n]` | Time n evaluations, µs/eval + total |
 | `stats <n...>` | count/min/max/sum/mean/median/stddev |
-| `units <v> <from> <to>` | **new** — convert length, mass, speed, volume, area, data, time, energy, pressure, angle and temperature |
+| `units <v> <from> <to>` | Convert length, mass, speed, volume, area, data, time, energy, pressure, angle and temperature |
 | `clear` | Clear screen and re-banner |
 | `theme` | List available themes with color swatches |
 | `settings` | Interactive settings menu (switch theme) |
 | `ans` | Show last answer |
-| `ms <expr>` | **new** — store an expression into memory |
-| `mr` | **new** — recall memory (feeds `ans` so it chains) |
-| `m+ <expr>` / `m- <expr>` | **new** — add / subtract from memory |
-| `mc` | **new** — clear memory |
-| `deg` / `rad` / `grad` | **new** — angle unit for trig and inverse trig |
-| `mode <dec\|hex\|oct\|bin\|sci>` | **new** — output radix (hex/oct/bin apply to integers) |
+| `ms <expr>` | Store an expression into memory |
+| `mr` | Recall memory (feeds `ans` so it chains) |
+| `m+ <expr>` / `m- <expr>` | Add / subtract from memory |
+| `mc` | Clear memory |
+| `deg` / `rad` / `grad` | Angle unit for trig and inverse trig |
+| `mode <dec\|hex\|oct\|bin\|sci>` | Output radix (hex/oct/bin apply to integers) |
 | `constants` | List built-in constants (pi, tau, e, phi) |
 | `reset` | Clear user variables and functions |
 | `del <name>` | Delete a variable or function |
@@ -234,46 +230,47 @@ fixed 100×30 screen (no pty needed) and prints it — the deterministic render 
 | `quit` / `exit` / `q` | Exit the REPL |
 
 All commands are case-sensitive. Assigning over a built-in constant (`pi=5`)
-or a built-in function name (`sqrt=5`) is rejected — built-in definitions win
+or a built-in function name (`sqrt=5`) is rejected, since built-in definitions win
 over user assignment.
 
 ### v1.2.0 notes
 
 - Memory, angle unit and output radix persist in `~/.config/plusalator/config`
   and are restored on the next launch.
-- `mode hex` / `mode oct` / `mode bin` format integers as `0xff` / `0o17` / `0b101`; non-integers
+- `mode hex` / `mode oct` / `mode bin` format integers as `0xff` / `0o17` / `0b101`. Non-integers
   always stay decimal so no precision is lost. `mode sci` switches every result
   to scientific notation.
 - The status line shows the active angle unit (`· deg`), radix (`· hex`) and
   memory presence (`· M`) next to the theme name.
 - A no-argument command followed by more text is evaluated as an expression:
   `ans * 2` multiplies the last answer instead of being swallowed by `ans`.
-- Bare-number display law enforced: results never leak exponent notation for
-  readable magnitudes (`0.000001`, not `1e-06`), integers print in full
+- Bare-number display: results never leak exponent notation for readable
+  magnitudes (`0.000001`, not `1e-06`), integers print in full
   (`100000000000000000000`, not `1e+20`), and `-0` prints as `0`.
 
 ### 2026 overhaul notes
 
 - **Two audit bugs fixed.** (1) A user-defined function is no longer shadowed by a
-  same-named variable: `f(x)=x^2; f=5` still calls `f(3)` as a function (user functions
-  are now resolved before the variable implicit-multiplication rule). (2) `ncr`/`npr`
-  accumulate in exact 128-bit integer arithmetic while the result fits — `ncr(56,24)`
-  used to come out one whole unit high; it is now exact (`4355031703297275`).
+  same-named variable: `f(x)=x^2; f=5` still calls `f(3)` as a function, because user
+  functions are now resolved before the variable implicit-multiplication rule.
+  (2) `ncr`/`npr` accumulate in exact 128-bit integer arithmetic while the result
+  fits: `ncr(56,24)` used to come out one whole unit high, and is now exact
+  (`4355031703297275`).
 - **New built-ins:** `sinh`/`cosh`/`tanh`, `atan2(y,x)`, `trunc`, variadic `mean`,
   `gamma(x)`, `log(x, base)` for any base, and n-ary `gcd`/`lcm`.
 - **`mode oct`** joins hex/bin/sci: integers print as `0o17`, non-integers stay decimal,
   and the choice persists like the other modes.
-- **Better errors:** unknown names carry the caret on the offending token and suggest
+- **Error messages:** unknown names carry the caret on the offending token and suggest
   the closest known name ("did you mean 'sqrt'?").
 - **`builtins` command** lists every built-in function with its arity.
 - **Multi-line continuation:** an open `(` keeps the expression alive across REPL lines
   (dim `... ` prompt); an empty continuation line cancels the entry.
-- `plot`/`table` range arguments are now strictly parsed — trailing junk like `12abc`
+- `plot`/`table` range arguments are strictly parsed now, so trailing junk like `12abc`
   no longer masquerades as a number.
 
 ### v1.6.0 notes
 
-- `units 5 km mi` converts between common units, with temperature handled separately; `units 1 km kg` refuses to mix categories instead of returning a nonsense number.
+- `units 5 km mi` converts between common units, with temperature handled separately. `units 1 km kg` refuses to mix categories instead of returning a nonsense number.
 
 ### v1.5.0 notes
 
@@ -316,17 +313,17 @@ All modes exit with code 0, even on calculation errors.
 
 ## File layout
 
-- `src/calc.h` / `src/calc.cpp` — tokenizer, AST, parser, evaluator
-- `src/lineedit.h` / `src/lineedit.cpp` — raw-mode line editor
-- `src/banner.h` — embedded figlet output (dev-generated via `make banner`)
-- `src/main.cpp` — REPL loop, commands, prompt, themes
-- `src/tui/model.h` / `src/tui/model.cpp` — TUI state, FTXUI-free (buffer, history, transcript, engine bridge)
-- `src/tui/ui.h` / `src/tui/ui.cpp` — TUI components + layout (FTXUI v7)
-- `src/tui/main.cpp` — TUI entry point (App loop + `--render-smoke`)
-- `tui/CMakeLists.txt` — TUI build (FetchContents FTXUI v7.0.3)
+- `src/calc.h` / `src/calc.cpp`: tokenizer, AST, parser, evaluator
+- `src/lineedit.h` / `src/lineedit.cpp`: raw-mode line editor
+- `src/banner.h`: embedded figlet output (dev-generated via `make banner`)
+- `src/main.cpp`: REPL loop, commands, prompt, themes
+- `src/tui/model.h` / `src/tui/model.cpp`: TUI state, FTXUI-free (buffer, history, transcript, engine bridge)
+- `src/tui/ui.h` / `src/tui/ui.cpp`: TUI components + layout (FTXUI v7)
+- `src/tui/main.cpp`: TUI entry point (App loop + `--render-smoke`)
+- `tui/CMakeLists.txt`: TUI build (fetches FTXUI v7.0.3)
 - `Makefile`, `tests/test.sh`, `tests/test_tui_model.cpp`, `tests/test_render_smoke.sh`, `README.md`, `LICENSE`
 
-## TTY limits (honest)
+## TTY limits
 
 The line editor, ghost autosuggest, transient prompt, and bracketed paste require a
 TTY and are not testable via `--eval`. When stdin is not a TTY, `getline` is used
@@ -340,23 +337,23 @@ via `TIOCGWINSZ` (falls back to 80 columns).
 
 Tiny tools from the same family:
 
-- [Pythonator](https://github.com/Mark44928/Pythonator) — the Python rewrite of Plusalator: same calculator semantics, pure standard-library
-- [Solvamath](https://github.com/Mark44928/Solvamath) — terminal math puzzle game — seven puzzle types, daily seed, achievements
-- [Bluney](https://github.com/Mark44928/Bluney) — blue-injected theme family — dark + light, single palette.json
-- [Fluffless Prompt](https://github.com/Mark44928/FlufflessPrompt) — quiet Oh My Zsh theme — Git state, exit codes, clock
-- [Weatui](https://github.com/Mark44928/Weatui) — friendly Open-Meteo weather TUI — saved cities, forecasts, no API key
-- [Yellen](https://github.com/Mark44928/Yellen) — golden-yellow theme family — dark + light, single palette.json
-- [Mark44928](https://github.com/Mark44928) — profile and project index
-- [plusafetch](https://github.com/Mark44928/plusafetch) — C++23 fetch for Termux — ~23 ms, zero subprocesses on the default path
-- [GrubBlastersHTML](https://github.com/Mark44928/GrubBlastersHTML) — Turn-based artillery in one HTML file — 73 weapons, fully destructible terrain
-- [SnakTUI](https://github.com/Mark44928/SnakTUI) — Snake game for the terminal — Textual + Python
-- [Easy-Termux-Package-Manager](https://github.com/Mark44928/Easy-Termux-Package-Manager) — fzf-driven package manager for Termux — snapshots, audit, 194 tests
-- [NoNameOS](https://github.com/Mark44928/NoNameOS) — OS simulation in a single C++17 file — virtual FS, real shell
-- [Greenit](https://github.com/Mark44928/Greenit) — green-injected theme family — dark + light, single palette.json
-- [CalculaHTML](https://github.com/Mark44928/CalculaHTML) — static HTML calculator — 16 themes + System mode, zero deps
-- [android12-fastfetch](https://github.com/Mark44928/android12-fastfetch) — fastfetch config for Android 12 + native X11 Termux desktops
-- [debloat-android-tv](https://github.com/Mark44928/debloat-android-tv) — ADB debloat for rooted Android 9+ TV sticks & boxes
-- [Android9-audios](https://github.com/Mark44928/Android9-audios) — 217 stock Android 9 system sounds + per-file SHA-256
+- [Pythonator](https://github.com/Mark44928/Pythonator): the Python rewrite of Plusalator, same calculator semantics, pure standard library
+- [Solvamath](https://github.com/Mark44928/Solvamath): terminal math puzzle game, seven puzzle types, daily seed, achievements
+- [Bluney](https://github.com/Mark44928/Bluney): blue-injected theme family, dark + light, single palette.json
+- [Fluffless Prompt](https://github.com/Mark44928/FlufflessPrompt): quiet Oh My Zsh theme, Git state, exit codes, clock
+- [Weatui](https://github.com/Mark44928/Weatui): friendly Open-Meteo weather TUI, saved cities, forecasts, no API key
+- [Yellen](https://github.com/Mark44928/Yellen): golden-yellow theme family, dark + light, single palette.json
+- [Mark44928](https://github.com/Mark44928): profile and project index
+- [plusafetch](https://github.com/Mark44928/plusafetch): C++23 fetch for Termux, ~23 ms, zero subprocesses on the default path
+- [GrubBlastersHTML](https://github.com/Mark44928/GrubBlastersHTML): turn-based artillery in one HTML file, 73 weapons, fully destructible terrain
+- [SnakTUI](https://github.com/Mark44928/SnakTUI): Snake game for the terminal, Textual + Python
+- [Easy-Termux-Package-Manager](https://github.com/Mark44928/Easy-Termux-Package-Manager): fzf-driven package manager for Termux, snapshots, audit, 194 tests
+- [NoNameOS](https://github.com/Mark44928/NoNameOS): OS simulation in a single C++17 file, virtual FS, real shell
+- [Greenit](https://github.com/Mark44928/Greenit): green-injected theme family, dark + light, single palette.json
+- [CalculaHTML](https://github.com/Mark44928/CalculaHTML): static HTML calculator, 16 themes + System mode, zero deps
+- [android12-fastfetch](https://github.com/Mark44928/android12-fastfetch): fastfetch config for Android 12 + native X11 Termux desktops
+- [debloat-android-tv](https://github.com/Mark44928/debloat-android-tv): ADB debloat for rooted Android 9+ TV sticks & boxes
+- [Android9-audios](https://github.com/Mark44928/Android9-audios): 217 stock Android 9 system sounds + per-file SHA-256
 
 ## License
 
@@ -370,4 +367,4 @@ MIT. See `LICENSE`.
 
 ---
 
-**More projects:** [Mark44928's hub](https://mark44928.github.io/Mark44928/) — a family of mostly small tools for Termux, Linux, and the terminal; a few TUIs lean on Textual or FTXUI.
+**More projects:** [Mark44928's hub](https://mark44928.github.io/Mark44928/), a family of mostly small tools for Termux, Linux, and the terminal; a few TUIs lean on Textual or FTXUI.

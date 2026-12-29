@@ -1,4 +1,4 @@
-# M0 — Step Zero: Qalculate/qalc Semantics Research
+# M0: Step Zero, Qalculate/qalc Semantics Research
 
 Sources consulted:
 - Qalculate! Manual, Chapter 4 (Expressions): https://qalculate.github.io/manual/qalculate-expressions.html
@@ -8,7 +8,7 @@ Sources consulted:
 
 ## Findings
 
-### 1. `%` operator — remainder in Qalculate, POSTFIX PERCENT in Plusalator
+### 1. `%` operator: remainder in Qalculate, POSTFIX PERCENT in Plusalator
 Qalculate defines `%` / `rem` as "Remainder ... Returns the remainder after (truncated) division" (e.g. 3%2 = 1), and `%%` / `mod` as floored-modulo. Plusalator deviates deliberately per spec: `%` is a **postfix percent** (50% = 0.5, 200+10% = 220), and modulo is only the function `mod(x,y)`. Plusalator never uses C-style remainder on `%`.
 
 ### 2. Number literals
@@ -21,10 +21,10 @@ Qalculate accepts `0b` (binary), `0o` (octal), `0x` (hex), `0d` (decimal) prefix
 `!` is postfix factorial (5! = 120). `^` is right-associative exponentiation (`2^3^2 = 512`) and binds tighter than unary (`-2^2 = -4`).
 
 ### 5. `ans` semantics
-"The `ans` variable always contains the most recent result." Plusalator maintains `ans` updated after every successful evaluation.
+"The `ans` variable always contains the most recent result." Plusalator keeps `ans` updated after every successful evaluation.
 
 ### 6. Trigonometric angle defaults
-Default angle unit is radians (Qalculate `angle = 1*` radians). `sin(pi/2) - cos(pi) = 2`. Plusalator built-ins operate in radians.
+The default angle unit is radians (Qalculate `angle = 1*` radians). `sin(pi/2) - cos(pi) = 2`. Plusalator built-ins operate in radians.
 
 ### Deviations from Qalculate (intentional, per spec)
 - `%` = postfix percent (Qalculate: remainder).
