@@ -110,7 +110,7 @@ else
 fi
 
 echo "== FORCE_COLOR opt-in for --eval =="
-if FORCE_COLOR=1 "$BIN" --eval "1+1" 2>&1 | grep -q $'\033\[38;2;'; then PASS=$((PASS + 1)); else fail "FORCE_COLOR=1 did not colorize --eval output"; fi
+if env -u NO_COLOR FORCE_COLOR=1 "$BIN" --eval "1+1" 2>&1 | grep -q $'\033\[38;2;'; then PASS=$((PASS + 1)); else fail "FORCE_COLOR=1 did not colorize --eval output"; fi
 if NO_COLOR=1 FORCE_COLOR=1 "$BIN" --eval "1+1" 2>&1 | grep -q $'\033\['; then fail "NO_COLOR lost to FORCE_COLOR"; else PASS=$((PASS + 1)); fi
 
 echo "== v1.4.0: JSON --eval =="
